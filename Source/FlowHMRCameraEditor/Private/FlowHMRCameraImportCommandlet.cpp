@@ -61,7 +61,19 @@ int32 UFlowHMRCameraImportCommandlet::Main(const FString& Params)
 		Name = FPaths::GetBaseFilename(FPaths::GetPath(JsonPath));
 	}
 
-	FFlowHMRCameraImportOptions Options;
+	// Re-running into an existing take keeps the settings edited on it (sensor width, classification thresholds), as a
+	// re-import does. The frame range always comes from the command line.
+	const FString TakeName = TEXT("CT_") + Name;
+	const FString TakeObjectPath = FString::Printf(TEXT("%s/%s.%s"), *Dest, *TakeName, *TakeName);
+	UFlowHMRCameraTake* ExistingTake = FindObject<UFlowHMRCameraTake>(nullptr, *TakeObjectPath);
+	if (!ExistingTake && FPackageName::DoesPackageExist(Dest / TakeName))
+	{
+		ExistingTake = LoadObject<UFlowHMRCameraTake>(nullptr, *TakeObjectPath);
+	}
+
+	FFlowHMRCameraImportOptions Options = ExistingTake ? ExistingTake->ImportOptions : FFlowHMRCameraImportOptions();
+	Options.FrameStart = 0;
+	Options.FrameEnd = -1;
 	FParse::Value(*Params, TEXT("FrameStart="), Options.FrameStart);
 	FParse::Value(*Params, TEXT("FrameEnd="), Options.FrameEnd);
 
@@ -74,8 +86,11 @@ int32 UFlowHMRCameraImportCommandlet::Main(const FString& Params)
 		return 1;
 	}
 
-	const FString TakeName = TEXT("CT_") + Name;
 	UFlowHMRCameraTake* Take = NewObject<UFlowHMRCameraTake>(GetTransientPackage(), NAME_None, RF_Public | RF_Standalone | RF_Transactional);
+	if (ExistingTake)
+	{
+		Take->SensorWidth = ExistingTake->SensorWidth;
+	}
 	FlowHMR::ApplyParsedCamera(Parsed, *Take);
 	if (!UFlowHMRCameraBakeLibrary::MoveToAssetPackage(Take, Dest, TakeName))
 	{
