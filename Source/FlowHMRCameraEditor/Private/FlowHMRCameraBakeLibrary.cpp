@@ -151,14 +151,30 @@ namespace FlowHMRBake
 		{
 		}
 
+		/** The same angles moved by whole turns to lie within 180 degrees of the previous key. */
+		FRotator Unwind(const FRotator& Euler) const
+		{
+			return FRotator(
+				Previous->Pitch + FMath::FindDeltaAngleDegrees(Previous->Pitch, Euler.Pitch),
+				Previous->Yaw + FMath::FindDeltaAngleDegrees(Previous->Yaw, Euler.Yaw),
+				Previous->Roll + FMath::FindDeltaAngleDegrees(Previous->Roll, Euler.Roll));
+		}
+
+		double DistanceToPrevious(const FRotator& Euler) const
+		{
+			return FMath::Abs(Euler.Pitch - Previous->Pitch) + FMath::Abs(Euler.Yaw - Previous->Yaw) + FMath::Abs(Euler.Roll - Previous->Roll);
+		}
+
 		void AddKey(FFrameNumber Tick, const FVector& Location, const FQuat& Rotation)
 		{
 			FRotator Euler = Rotation.Rotator();
 			if (Previous.IsSet())
 			{
-				Euler.Roll = Previous->Roll + FMath::FindDeltaAngleDegrees(Previous->Roll, Euler.Roll);
-				Euler.Pitch = Previous->Pitch + FMath::FindDeltaAngleDegrees(Previous->Pitch, Euler.Pitch);
-				Euler.Yaw = Previous->Yaw + FMath::FindDeltaAngleDegrees(Previous->Yaw, Euler.Yaw);
+				// FQuat::Rotator keeps pitch within +-90, so a camera turning through straight up or down comes back as
+				// the equivalent (180 - pitch, yaw + 180, roll + 180). Key whichever form continues the previous key.
+				const FRotator Direct = Unwind(Euler);
+				const FRotator Flipped = Unwind(FRotator(180.0 - Euler.Pitch, Euler.Yaw + 180.0, Euler.Roll + 180.0));
+				Euler = DistanceToPrevious(Flipped) < DistanceToPrevious(Direct) ? Flipped : Direct;
 			}
 			Previous = Euler;
 
