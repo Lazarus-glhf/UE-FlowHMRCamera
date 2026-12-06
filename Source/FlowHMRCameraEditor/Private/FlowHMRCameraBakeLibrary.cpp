@@ -259,6 +259,7 @@ ULevelSequence* UFlowHMRCameraBakeLibrary::BakeLevelSequence(UFlowHMRCameraTake*
 		if (!CameraGuid.IsValid() || !Template)
 		{
 			UE_LOG(LogFlowHMRCameraBake, Error, TEXT("BakeLevelSequence: could not create a spawnable CineCamera."));
+			DiscardObject(Sequence);
 			return nullptr;
 		}
 
@@ -329,6 +330,7 @@ UCameraAnimationSequence* UFlowHMRCameraBakeLibrary::BakeCameraAnimationSequence
 	if (!MovieScene || MovieScene->GetSpawnableCount() == 0)
 	{
 		UE_LOG(LogFlowHMRCameraBake, Error, TEXT("BakeCameraAnimationSequence: the factory did not create a camera binding."));
+		DiscardObject(Sequence);
 		return nullptr;
 	}
 
