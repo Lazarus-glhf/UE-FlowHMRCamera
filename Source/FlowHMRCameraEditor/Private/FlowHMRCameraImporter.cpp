@@ -177,10 +177,10 @@ namespace FlowHMR
 			return false;
 		}
 
-		// FrameStart must lie in the file; FrameEnd past the end just means "to the end".
+		// FrameStart must lie in the file. FrameEnd -1, or past the end, means "to the end"; other negatives are errors.
 		const int32 FirstFrame = Options.FrameStart;
-		const int32 LastFrame = Options.FrameEnd < 0 ? NumFrames - 1 : FMath::Min(Options.FrameEnd, NumFrames - 1);
-		if (FirstFrame < 0 || FirstFrame >= NumFrames || LastFrame < FirstFrame)
+		const int32 LastFrame = Options.FrameEnd == -1 ? NumFrames - 1 : FMath::Min(Options.FrameEnd, NumFrames - 1);
+		if (FirstFrame < 0 || FirstFrame >= NumFrames || Options.FrameEnd < -1 || LastFrame < FirstFrame)
 		{
 			OutError = FString::Printf(TEXT("Frame range [%d, %d] selects no frames (camera.json has %d)."), Options.FrameStart, Options.FrameEnd, NumFrames);
 			return false;
