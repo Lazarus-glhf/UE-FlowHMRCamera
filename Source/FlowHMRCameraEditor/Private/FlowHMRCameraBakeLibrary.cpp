@@ -172,6 +172,20 @@ namespace FlowHMRBake
 		}
 	};
 
+	/**
+	 * Suffix that keeps names derived from a shot id unique: empty when the id is used by one shot only, otherwise
+	 * "_F<start frame>" (the importer starts a new shot whenever the id changes, so an id can come back later).
+	 */
+	static FString DuplicateShotSuffix(const UFlowHMRCameraTake& Take, const FFlowHMRCameraShot& Shot)
+	{
+		int32 Uses = 0;
+		for (const FFlowHMRCameraShot& Other : Take.Shots)
+		{
+			Uses += Other.ShotId == Shot.ShotId ? 1 : 0;
+		}
+		return Uses > 1 ? FString::Printf(TEXT("_F%d"), Shot.StartFrame) : FString();
+	}
+
 	static UClass* FindCameraAnimationSequenceFactoryClass()
 	{
 		static const TCHAR* FactoryPath = TEXT("/Script/TemplateSequenceEditor.CameraAnimationSequenceFactoryNew");
@@ -238,7 +252,7 @@ ULevelSequence* UFlowHMRCameraBakeLibrary::BakeLevelSequence(UFlowHMRCameraTake*
 		PreviousSections.Reset();
 
 		const FFlowHMRCameraKey& FirstKey = Shot.Keys[0];
-		const FString CameraName = FString::Printf(TEXT("Shot_%03d_Camera"), Shot.ShotId);
+		const FString CameraName = FString::Printf(TEXT("Shot_%03d%s_Camera"), Shot.ShotId, *DuplicateShotSuffix(*Take, Shot));
 
 		ACineCameraActor* Template = nullptr;
 		const FGuid CameraGuid = AddSpawnableCineCamera(*Sequence, CameraName, Template);
@@ -417,7 +431,7 @@ TArray<UCameraAnimationSequence*> UFlowHMRCameraBakeLibrary::BakeCameraAnimation
 			continue;
 		}
 
-		const FString AssetName = FString::Printf(TEXT("%s_Shot%03d"), *AssetPrefix, Shot.ShotId);
+		const FString AssetName = FString::Printf(TEXT("%s_Shot%03d%s"), *AssetPrefix, Shot.ShotId, *FlowHMRBake::DuplicateShotSuffix(*Take, Shot));
 		UCameraAnimationSequence* Sequence = BakeCameraAnimationSequence(Take, ShotIndex, GetTransientPackage(), NAME_None, bBakeFocalLength);
 		if (MoveToAssetPackage(Sequence, PackagePath, AssetName))
 		{
