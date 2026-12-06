@@ -166,9 +166,10 @@ namespace FlowHMR
 			return false;
 		}
 
-		const int32 FirstFrame = FMath::Clamp(Options.FrameStart, 0, NumFrames - 1);
+		// FrameStart must lie in the file; FrameEnd past the end just means "to the end".
+		const int32 FirstFrame = Options.FrameStart;
 		const int32 LastFrame = Options.FrameEnd < 0 ? NumFrames - 1 : FMath::Min(Options.FrameEnd, NumFrames - 1);
-		if (NumFrames == 0 || LastFrame < FirstFrame)
+		if (FirstFrame < 0 || FirstFrame >= NumFrames || LastFrame < FirstFrame)
 		{
 			OutError = FString::Printf(TEXT("Frame range [%d, %d] selects no frames (camera.json has %d)."), Options.FrameStart, Options.FrameEnd, NumFrames);
 			return false;
