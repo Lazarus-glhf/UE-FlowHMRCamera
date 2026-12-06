@@ -176,7 +176,13 @@ namespace FlowHMR
 
 		// Parse into a fresh result; the caller's data is only replaced once everything has been read.
 		FFlowHMRParsedCamera Parsed;
-		Parsed.Fps = (float)Root->GetNumberField(TEXT("fps"));
+		double Fps = 0.0;
+		if (!Root->TryGetNumberField(TEXT("fps"), Fps) || !FMath::IsFinite(Fps) || Fps <= 0.0)
+		{
+			OutError = TEXT("camera.json has no valid 'fps' (it must be a positive number).");
+			return false;
+		}
+		Parsed.Fps = (float)Fps;
 		Parsed.ImageSize = FIntPoint((int32)(*ImageSizeHW)[1]->AsNumber(), (int32)(*ImageSizeHW)[0]->AsNumber());
 		Root->TryGetNumberField(TEXT("source_track_start"), Parsed.SourceTrackStart);
 		Root->TryGetStringField(TEXT("world"), Parsed.SourceWorld);

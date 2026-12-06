@@ -20,3 +20,27 @@ void FlowHMR::ConvertExtrinsics(const double R[3][3], const FVector& T, FVector&
 	OutLocation = MapPosition(Centre);
 	OutRotation = FRotationMatrix::MakeFromXZ(Forward, Up).ToQuat();
 }
+
+FFrameRate FlowHMR::FpsToFrameRate(double Fps)
+{
+	check(Fps > 0.0);
+	const double Whole = FMath::RoundToDouble(Fps);
+	if (FMath::IsNearlyEqual(Fps, Whole, 1e-3))
+	{
+		return FFrameRate((int32)Whole, 1);
+	}
+	const double NtscBase = FMath::RoundToDouble(Fps * 1.001);
+	if (FMath::IsNearlyEqual(Fps, NtscBase * 1000.0 / 1001.0, 1e-3))
+	{
+		return FFrameRate((int32)NtscBase * 1000, 1001);
+	}
+	return FFrameRate(FMath::RoundToInt32(Fps * 1000.0), 1000);
+}
+
+FFrameRate FlowHMR::TickResolutionFor(const FFrameRate& DisplayRate)
+{
+	// A tick rate of Numerator * K ticks per second puts every frame (Denominator / Numerator s) exactly
+	// K * Denominator ticks apart.
+	const int32 K = FMath::Max(1, FMath::DivideAndRoundUp(24000, DisplayRate.Numerator));
+	return FFrameRate(DisplayRate.Numerator * K, 1);
+}

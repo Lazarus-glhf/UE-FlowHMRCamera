@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Misc/FrameRate.h"
 
 /**
  * Conversion from FlowHMR camera.json conventions to Unreal.
@@ -41,6 +42,15 @@ namespace FlowHMR
 	{
 		return Fx > 0.f ? FMath::RadiansToDegrees(2.f * FMath::Atan(0.5f * ImageWidth / Fx)) : 90.f;
 	}
+
+	/**
+	 * Sequencer frame rate for a source fps. Whole rates map to N/1 and NTSC rates (such as 29.97) to N*1000/1001;
+	 * anything else is kept to 1/1000 fps. Fps must be positive.
+	 */
+	FLOWHMRCAMERAEDITOR_API FFrameRate FpsToFrameRate(double Fps);
+
+	/** A tick resolution of at least 24000 ticks per second on which every frame at DisplayRate starts on a whole tick. */
+	FLOWHMRCAMERAEDITOR_API FFrameRate TickResolutionFor(const FFrameRate& DisplayRate);
 
 	/** Focal length in mm for a filmback SensorWidthMM wide covering ImageWidth pixels. */
 	FORCEINLINE float FxToFocalLength(float Fx, float ImageWidth, float SensorWidthMM)

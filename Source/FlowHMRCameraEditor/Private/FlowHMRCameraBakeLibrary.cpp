@@ -32,7 +32,9 @@ namespace FlowHMRBake
 {
 	static void SetupMovieScene(UMovieScene& MovieScene, int32 NumFrames, float Fps)
 	{
-		const FFrameRate DisplayRate(FMath::RoundToInt32(Fps), 1);
+		// Set the tick resolution before anything is keyed so source frames land exactly on ticks.
+		const FFrameRate DisplayRate = FlowHMR::FpsToFrameRate(Fps);
+		MovieScene.SetTickResolutionDirectly(FlowHMR::TickResolutionFor(DisplayRate));
 		MovieScene.SetDisplayRate(DisplayRate);
 
 		const FFrameNumber End = UFlowHMRCameraBakeLibrary::LocalFrameToTick(MovieScene, NumFrames);
@@ -186,6 +188,11 @@ ULevelSequence* UFlowHMRCameraBakeLibrary::BakeLevelSequence(UFlowHMRCameraTake*
 		UE_LOG(LogFlowHMRCameraBake, Error, TEXT("BakeLevelSequence: the take is empty."));
 		return nullptr;
 	}
+	if (!(Take->Fps > 0.f))
+	{
+		UE_LOG(LogFlowHMRCameraBake, Error, TEXT("BakeLevelSequence: the take has no valid fps (%f)."), Take->Fps);
+		return nullptr;
+	}
 
 	ULevelSequence* Sequence = NewObject<ULevelSequence>(Outer ? Outer : GetTransientPackage(), Name, RF_Public | RF_Standalone | RF_Transactional);
 	Sequence->Initialize();
@@ -267,6 +274,11 @@ UCameraAnimationSequence* UFlowHMRCameraBakeLibrary::BakeCameraAnimationSequence
 	if (!Take || !Take->Shots.IsValidIndex(ShotIndex) || !Take->Shots[ShotIndex].HasCamera())
 	{
 		UE_LOG(LogFlowHMRCameraBake, Error, TEXT("BakeCameraAnimationSequence: shot %d has no camera."), ShotIndex);
+		return nullptr;
+	}
+	if (!(Take->Fps > 0.f))
+	{
+		UE_LOG(LogFlowHMRCameraBake, Error, TEXT("BakeCameraAnimationSequence: the take has no valid fps (%f)."), Take->Fps);
 		return nullptr;
 	}
 	const FFlowHMRCameraShot& Shot = Take->Shots[ShotIndex];
