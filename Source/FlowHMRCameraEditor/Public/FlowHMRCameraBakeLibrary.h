@@ -52,7 +52,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "FlowHMR|Camera")
 	static UCameraAnimationSequence* BakeCameraAnimationSequence(UFlowHMRCameraTake* Take, int32 ShotIndex, UObject* Outer, FName Name, bool bBakeFocalLength = false);
 
-	/** BakeLevelSequence into a new (or replaced) asset at PackagePath/AssetName. Does not save. */
+	/**
+	 * BakeLevelSequence into a new (or replaced) asset at PackagePath/AssetName. An existing asset is only replaced once
+	 * the bake succeeded. Does not save.
+	 */
 	UFUNCTION(BlueprintCallable, Category = "FlowHMR|Camera")
 	static ULevelSequence* BakeLevelSequenceAsset(UFlowHMRCameraTake* Take, const FString& PackagePath, const FString& AssetName, const FFlowHMRLevelSequenceBakeOptions& Options);
 
@@ -65,6 +68,11 @@ public:
 	/** Tick in a baked movie scene for a take-local frame (0 = first frame of the baked range). */
 	static FFrameNumber LocalFrameToTick(const UMovieScene& MovieScene, int32 LocalFrame);
 
-	/** Creates (or empties and reuses the name of) an asset package and returns it. */
-	static UPackage* PrepareAssetPackage(const FString& PackagePath, const FString& AssetName);
+	/**
+	 * Moves a newly created object that is not in an asset package yet (for example, one in the transient package) to
+	 * PackagePath/AssetName and registers it. An existing asset of the same class there is replaced, and in-memory
+	 * references to it are redirected to the new one. An existing object of another class is left alone; the call then
+	 * fails and discards NewAsset. Does not save.
+	 */
+	static bool MoveToAssetPackage(UObject* NewAsset, const FString& PackagePath, const FString& AssetName);
 };

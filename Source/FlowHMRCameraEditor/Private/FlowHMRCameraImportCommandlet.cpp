@@ -64,18 +64,22 @@ int32 UFlowHMRCameraImportCommandlet::Main(const FString& Params)
 	FParse::Value(*Params, TEXT("FrameStart="), Options.FrameStart);
 	FParse::Value(*Params, TEXT("FrameEnd="), Options.FrameEnd);
 
-	// Take.
-	const FString TakeName = TEXT("CT_") + Name;
-	UPackage* TakePackage = UFlowHMRCameraBakeLibrary::PrepareAssetPackage(Dest, TakeName);
-	UFlowHMRCameraTake* Take = NewObject<UFlowHMRCameraTake>(TakePackage, FName(*TakeName), RF_Public | RF_Standalone | RF_Transactional);
-
+	// Take. Parse first so a bad file leaves any existing take untouched.
+	FFlowHMRParsedCamera Parsed;
 	FString Error;
-	if (!FlowHMR::ImportCameraJsonFile(JsonPath, Options, *Take, Error))
+	if (!FlowHMR::ParseCameraJsonFile(JsonPath, Options, Parsed, Error))
 	{
 		UE_LOG(LogFlowHMRCameraCommandlet, Error, TEXT("Import failed: %s"), *Error);
 		return 1;
 	}
-	FAssetRegistryModule::AssetCreated(Take);
+
+	const FString TakeName = TEXT("CT_") + Name;
+	UFlowHMRCameraTake* Take = NewObject<UFlowHMRCameraTake>(GetTransientPackage(), NAME_None, RF_Public | RF_Standalone | RF_Transactional);
+	FlowHMR::ApplyParsedCamera(Parsed, *Take);
+	if (!UFlowHMRCameraBakeLibrary::MoveToAssetPackage(Take, Dest, TakeName))
+	{
+		return 1;
+	}
 
 	UE_LOG(LogFlowHMRCameraCommandlet, Display, TEXT("Imported job '%s' frames [%d, %d) -> %d shots (source frame offset %d, quality %s%s)."),
 		*Take->JobId, Take->FrameStart, Take->FrameEnd, Take->Shots.Num(), Take->SourceTrackStart, *Take->QualityStatus,

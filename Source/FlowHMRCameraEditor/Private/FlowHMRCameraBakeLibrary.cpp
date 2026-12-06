@@ -12,6 +12,7 @@
 #include "Modules/ModuleManager.h"
 #include "MovieScene.h"
 #include "MovieSceneObjectBindingID.h"
+#include "ObjectTools.h"
 #include "Sections/MovieScene3DTransformSection.h"
 #include "Sections/MovieSceneBoolSection.h"
 #include "Sections/MovieSceneCameraCutSection.h"
@@ -30,6 +31,16 @@ DEFINE_LOG_CATEGORY_STATIC(LogFlowHMRCameraBake, Log, All);
 
 namespace FlowHMRBake
 {
+	/** Drops an object that will not become (or stay) an asset, so nothing saves it and GC can collect it. */
+	static void DiscardObject(UObject* Object)
+	{
+		if (Object)
+		{
+			Object->ClearFlags(RF_Public | RF_Standalone);
+			Object->MarkAsGarbage();
+		}
+	}
+
 	static void SetupMovieScene(UMovieScene& MovieScene, int32 NumFrames, float Fps)
 	{
 		// Set the tick resolution before anything is keyed so source frames land exactly on ticks.
@@ -337,31 +348,50 @@ UCameraAnimationSequence* UFlowHMRCameraBakeLibrary::BakeCameraAnimationSequence
 	return Sequence;
 }
 
-UPackage* UFlowHMRCameraBakeLibrary::PrepareAssetPackage(const FString& PackagePath, const FString& AssetName)
+bool UFlowHMRCameraBakeLibrary::MoveToAssetPackage(UObject* NewAsset, const FString& PackagePath, const FString& AssetName)
 {
-	const FString PackageName = PackagePath / AssetName;
-	UPackage* Package = CreatePackage(*PackageName);
+	if (!NewAsset)
+	{
+		return false;
+	}
+
+	UPackage* Package = CreatePackage(*(PackagePath / AssetName));
 	Package->FullyLoad();
 
-	if (UObject* Existing = StaticFindObject(UObject::StaticClass(), Package, *AssetName))
+	UObject* Existing = StaticFindObject(UObject::StaticClass(), Package, *AssetName);
+	if (Existing && Existing->GetClass() != NewAsset->GetClass())
 	{
-		// Move the old asset out of the way so the new one can take its name; saving overwrites the file.
-		Existing->Rename(nullptr, GetTransientPackage(), REN_DontCreateRedirectors | REN_NonTransactional);
-		Existing->ClearFlags(RF_Public | RF_Standalone);
-		Existing->MarkAsGarbage();
+		UE_LOG(LogFlowHMRCameraBake, Error, TEXT("%s already exists and is not a %s (it is a %s); leaving it alone."),
+			*Existing->GetPathName(), *NewAsset->GetClass()->GetName(), *Existing->GetClass()->GetName());
+		FlowHMRBake::DiscardObject(NewAsset);
+		return false;
 	}
-	return Package;
+
+	constexpr ERenameFlags RenameFlags = REN_DontCreateRedirectors | REN_NonTransactional;
+	if (Existing)
+	{
+		// Free the name; the old asset is discarded once references have moved to the new one.
+		Existing->Rename(nullptr, GetTransientPackage(), RenameFlags);
+	}
+	NewAsset->Rename(*AssetName, Package, RenameFlags);
+	NewAsset->SetFlags(RF_Public | RF_Standalone);
+
+	if (Existing)
+	{
+		TArray<UObject*> Replaced = { Existing };
+		ObjectTools::ForceReplaceReferences(NewAsset, Replaced);
+		FlowHMRBake::DiscardObject(Existing);
+	}
+	FAssetRegistryModule::AssetCreated(NewAsset);
+	Package->MarkPackageDirty();
+	return true;
 }
 
 ULevelSequence* UFlowHMRCameraBakeLibrary::BakeLevelSequenceAsset(UFlowHMRCameraTake* Take, const FString& PackagePath, const FString& AssetName, const FFlowHMRLevelSequenceBakeOptions& Options)
 {
-	UPackage* Package = PrepareAssetPackage(PackagePath, AssetName);
-	ULevelSequence* Sequence = BakeLevelSequence(Take, Package, FName(*AssetName), Options);
-	if (Sequence)
-	{
-		FAssetRegistryModule::AssetCreated(Sequence);
-	}
-	return Sequence;
+	// Bake off to the side so a failed bake leaves any existing asset untouched.
+	ULevelSequence* Sequence = BakeLevelSequence(Take, GetTransientPackage(), NAME_None, Options);
+	return MoveToAssetPackage(Sequence, PackagePath, AssetName) ? Sequence : nullptr;
 }
 
 TArray<UCameraAnimationSequence*> UFlowHMRCameraBakeLibrary::BakeCameraAnimationSequenceAssets(UFlowHMRCameraTake* Take, const FString& PackagePath, const FString& AssetPrefix, bool bBakeFocalLength)
@@ -381,10 +411,9 @@ TArray<UCameraAnimationSequence*> UFlowHMRCameraBakeLibrary::BakeCameraAnimation
 		}
 
 		const FString AssetName = FString::Printf(TEXT("%s_Shot%03d"), *AssetPrefix, Shot.ShotId);
-		UPackage* Package = PrepareAssetPackage(PackagePath, AssetName);
-		if (UCameraAnimationSequence* Sequence = BakeCameraAnimationSequence(Take, ShotIndex, Package, FName(*AssetName), bBakeFocalLength))
+		UCameraAnimationSequence* Sequence = BakeCameraAnimationSequence(Take, ShotIndex, GetTransientPackage(), NAME_None, bBakeFocalLength);
+		if (MoveToAssetPackage(Sequence, PackagePath, AssetName))
 		{
-			FAssetRegistryModule::AssetCreated(Sequence);
 			Result.Add(Sequence);
 		}
 	}
