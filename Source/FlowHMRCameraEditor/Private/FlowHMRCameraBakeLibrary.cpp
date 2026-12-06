@@ -215,9 +215,9 @@ ULevelSequence* UFlowHMRCameraBakeLibrary::BakeLevelSequence(UFlowHMRCameraTake*
 	UMovieSceneCameraCutTrack* CutTrack = Cast<UMovieSceneCameraCutTrack>(MovieScene->AddCameraCutTrack(UMovieSceneCameraCutTrack::StaticClass()));
 	CutTrack->SetIsAutoManagingSections(false);
 
-	// The previous shot's camera, extended over following NoCamera shots when holding.
-	UMovieSceneCameraCutSection* PreviousCut = nullptr;
-	UMovieSceneBoolSection* PreviousSpawn = nullptr;
+	// The previous shot's camera sections, extended over following NoCamera shots when holding. Past its last key a
+	// section holds the last value, so extending them holds the camera's final transform and lens.
+	TArray<UMovieSceneSection*, TInlineAllocator<4>> PreviousSections;
 
 	for (const FFlowHMRCameraShot& Shot : Take->Shots)
 	{
@@ -225,14 +225,17 @@ ULevelSequence* UFlowHMRCameraBakeLibrary::BakeLevelSequence(UFlowHMRCameraTake*
 
 		if (!Shot.HasCamera())
 		{
-			if (Options.bHoldPreviousCameraOverMissingShots && PreviousCut)
+			if (Options.bHoldPreviousCameraOverMissingShots)
 			{
-				// SetEndFrame(FFrameNumber) would make an inclusive bound; keep section ends exclusive.
-				PreviousCut->SetEndFrame(TRangeBound<FFrameNumber>::Exclusive(ShotRange.GetUpperBoundValue()));
-				PreviousSpawn->SetEndFrame(TRangeBound<FFrameNumber>::Exclusive(ShotRange.GetUpperBoundValue()));
+				for (UMovieSceneSection* Section : PreviousSections)
+				{
+					// SetEndFrame(FFrameNumber) would make an inclusive bound; keep section ends exclusive.
+					Section->SetEndFrame(TRangeBound<FFrameNumber>::Exclusive(ShotRange.GetUpperBoundValue()));
+				}
 			}
 			continue;
 		}
+		PreviousSections.Reset();
 
 		const FFlowHMRCameraKey& FirstKey = Shot.Keys[0];
 		const FString CameraName = FString::Printf(TEXT("Shot_%03d_Camera"), Shot.ShotId);
@@ -247,13 +250,17 @@ ULevelSequence* UFlowHMRCameraBakeLibrary::BakeLevelSequence(UFlowHMRCameraTake*
 
 		ConfigureCameraTemplate(*Template, *Take, FlowHMR::FxToFocalLength(FirstKey.Fx, Take->ImageSize.X, Take->SensorWidth), Options.bDisableFocus);
 
-		PreviousSpawn = AddSpawnTrack(*MovieScene, CameraGuid, ShotRange);
+		PreviousSections.Add(AddSpawnTrack(*MovieScene, CameraGuid, ShotRange));
 
-		FTransformKeyer TransformKeys(*AddTransformSection(*MovieScene, CameraGuid, ShotRange));
+		UMovieScene3DTransformSection* TransformSection = AddTransformSection(*MovieScene, CameraGuid, ShotRange);
+		PreviousSections.Add(TransformSection);
+		FTransformKeyer TransformKeys(*TransformSection);
 		FMovieSceneFloatChannel* FocalChannel = nullptr;
 		if (Options.bBakeFocalLength)
 		{
-			FocalChannel = AddFocalLengthSection(*Sequence, CameraGuid, *Template, ShotRange)->GetChannelProxy().GetChannel<FMovieSceneFloatChannel>(0);
+			UMovieSceneFloatSection* FocalSection = AddFocalLengthSection(*Sequence, CameraGuid, *Template, ShotRange);
+			PreviousSections.Add(FocalSection);
+			FocalChannel = FocalSection->GetChannelProxy().GetChannel<FMovieSceneFloatChannel>(0);
 		}
 
 		for (const FFlowHMRCameraKey& Key : Shot.Keys)
@@ -270,7 +277,7 @@ ULevelSequence* UFlowHMRCameraBakeLibrary::BakeLevelSequence(UFlowHMRCameraTake*
 		Cut->SetRange(ShotRange);
 		Cut->SetCameraBindingID(UE::MovieScene::FRelativeObjectBindingID(CameraGuid));
 		CutTrack->AddSection(*Cut);
-		PreviousCut = Cut;
+		PreviousSections.Add(Cut);
 	}
 
 	CutTrack->SetIsAutoManagingSections(Options.bHoldPreviousCameraOverMissingShots);
