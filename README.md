@@ -37,7 +37,9 @@ UnrealEditor-Cmd.exe <Project>.uproject -run=FlowHMRCameraImport "-Json=<path/ca
     [-Name=<base name>] [-FrameStart=0] [-FrameEnd=-1] [-NoLevelSequence] [-NoCameraAnims] [-CameraAnimFocal]
 ```
 
-生成 `<Dest>/CT_<Name>`（Take）、`<Dest>/LS_<Name>`（Level Sequence）和 `<Dest>/CAS_<Name>_Shot<id>`（相机动画）。
+生成 `<Dest>/CT_<Name>`（Take）、`<Dest>/LS_<Name>`（Level Sequence）和 `<Dest>/CAS_<Name>_Shot<id>`（相机动画）。同一个镜头 id 出现在多段时，名字后面会加上 `_F<起始帧>`。已有同名资产只会在新资产烘焙成功后才被替换。任何资产导入、烘焙或保存失败时，commandlet 返回 1。
+
+`camera.json` 里的 `fps` 必须是正数。29.97 这类 NTSC 帧率会按 30000/1001 精确烘焙。`-FrameStart` 必须落在文件的帧范围内，`-FrameEnd` 超出末尾时按"到末尾"处理。
 
 PowerShell 5.1 下要给参数加引号，否则 `-Json=a.b` 会在点号处被拆开。
 

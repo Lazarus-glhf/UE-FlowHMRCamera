@@ -9,7 +9,9 @@
  * UnrealEditor-Cmd.exe <Project>.uproject -run=FlowHMRCameraImport -Json=<path/camera.json> [-Dest=/Game/FlowHMR]
  *     [-Name=<base name>] [-FrameStart=0] [-FrameEnd=-1] [-NoLevelSequence] [-NoCameraAnims] [-CameraAnimFocal]
  *
- * Creates <Dest>/CT_<Name> (take), <Dest>/LS_<Name> (level sequence) and <Dest>/CAS_<Name>_Shot<id> (camera animations).
+ * Creates <Dest>/CT_<Name> (take), <Dest>/LS_<Name> (level sequence) and <Dest>/CAS_<Name>_Shot<id> (camera animations;
+ * _F<start frame> is appended when a shot id is used by more than one shot). Existing assets are replaced only after
+ * the new one was baked. Returns 1 if the import fails or any asset is not baked or saved.
  */
 UCLASS()
 class UFlowHMRCameraImportCommandlet : public UCommandlet
