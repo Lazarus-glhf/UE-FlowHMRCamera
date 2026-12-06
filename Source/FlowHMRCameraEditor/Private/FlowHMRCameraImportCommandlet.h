@@ -1,0 +1,23 @@
+#pragma once
+
+#include "Commandlets/Commandlet.h"
+#include "FlowHMRCameraImportCommandlet.generated.h"
+
+/**
+ * Imports a FlowHMR camera.json and bakes the derived assets, then saves them.
+ *
+ * UnrealEditor-Cmd.exe <Project>.uproject -run=FlowHMRCameraImport -Json=<path/camera.json> [-Dest=/Game/FlowHMR]
+ *     [-Name=<base name>] [-FrameStart=0] [-FrameEnd=-1] [-NoLevelSequence] [-NoCameraAnims] [-CameraAnimFocal]
+ *
+ * Creates <Dest>/CT_<Name> (take), <Dest>/LS_<Name> (level sequence) and <Dest>/CAS_<Name>_Shot<id> (camera animations).
+ */
+UCLASS()
+class UFlowHMRCameraImportCommandlet : public UCommandlet
+{
+	GENERATED_BODY()
+
+public:
+	UFlowHMRCameraImportCommandlet();
+
+	virtual int32 Main(const FString& Params) override;
+};

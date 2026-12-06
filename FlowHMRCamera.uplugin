@@ -1,0 +1,20 @@
+{
+	"FileVersion": 3,
+	"Version": 2,
+	"VersionName": "0.2",
+	"FriendlyName": "FlowHMR Camera",
+	"Description": "Editor-only. Imports FlowHMR camera.json into an editor-only camera take asset and bakes it to Level Sequences and Camera Animation Sequences. Nothing from this plugin is needed in packaged builds.",
+	"Category": "Animation",
+	"CanContainContent": false,
+	"Modules": [
+		{
+			"Name": "FlowHMRCameraEditor",
+			"Type": "Editor",
+			"LoadingPhase": "Default"
+		}
+	],
+	"Plugins": [
+		{ "Name": "TemplateSequence", "Enabled": true },
+		{ "Name": "SequencerScripting", "Enabled": true }
+	]
+}

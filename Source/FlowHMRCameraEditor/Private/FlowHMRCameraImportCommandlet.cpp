@@ -1,0 +1,113 @@
+#include "FlowHMRCameraImportCommandlet.h"
+#include "FlowHMRCameraBakeLibrary.h"
+#include "FlowHMRCameraImporter.h"
+#include "FlowHMRCameraTake.h"
+#include "AssetRegistry/AssetRegistryModule.h"
+#include "CameraAnimationSequence.h"
+#include "LevelSequence.h"
+#include "Misc/PackageName.h"
+#include "Misc/Paths.h"
+#include "UObject/Package.h"
+#include "UObject/SavePackage.h"
+
+#include UE_INLINE_GENERATED_CPP_BY_NAME(FlowHMRCameraImportCommandlet)
+
+DEFINE_LOG_CATEGORY_STATIC(LogFlowHMRCameraCommandlet, Log, All);
+
+namespace
+{
+	bool SaveAsset(UObject* Asset)
+	{
+		UPackage* Package = Asset->GetPackage();
+		const FString Filename = FPackageName::LongPackageNameToFilename(Package->GetName(), FPackageName::GetAssetPackageExtension());
+
+		FSavePackageArgs Args;
+		Args.TopLevelFlags = RF_Public | RF_Standalone;
+		Args.SaveFlags = SAVE_NoError;
+		const bool bSaved = UPackage::SavePackage(Package, Asset, *Filename, Args);
+		UE_LOG(LogFlowHMRCameraCommandlet, Display, TEXT("%s %s"), bSaved ? TEXT("Saved") : TEXT("FAILED to save"), *Filename);
+		return bSaved;
+	}
+}
+
+UFlowHMRCameraImportCommandlet::UFlowHMRCameraImportCommandlet()
+{
+	IsClient = false;
+	IsEditor = true;
+	IsServer = false;
+	LogToConsole = true;
+}
+
+int32 UFlowHMRCameraImportCommandlet::Main(const FString& Params)
+{
+	FString JsonPath;
+	if (!FParse::Value(*Params, TEXT("Json="), JsonPath, /*bShouldStopOnSeparator*/ false))
+	{
+		UE_LOG(LogFlowHMRCameraCommandlet, Error, TEXT("Missing -Json=<path to camera.json>."));
+		return 1;
+	}
+	if (FPaths::IsRelative(JsonPath))
+	{
+		JsonPath = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir(), JsonPath);
+	}
+
+	FString Dest = TEXT("/Game/FlowHMR");
+	FParse::Value(*Params, TEXT("Dest="), Dest, false);
+
+	FString Name;
+	if (!FParse::Value(*Params, TEXT("Name="), Name, false))
+	{
+		Name = FPaths::GetBaseFilename(FPaths::GetPath(JsonPath));
+	}
+
+	FFlowHMRCameraImportOptions Options;
+	FParse::Value(*Params, TEXT("FrameStart="), Options.FrameStart);
+	FParse::Value(*Params, TEXT("FrameEnd="), Options.FrameEnd);
+
+	// Take.
+	const FString TakeName = TEXT("CT_") + Name;
+	UPackage* TakePackage = UFlowHMRCameraBakeLibrary::PrepareAssetPackage(Dest, TakeName);
+	UFlowHMRCameraTake* Take = NewObject<UFlowHMRCameraTake>(TakePackage, FName(*TakeName), RF_Public | RF_Standalone | RF_Transactional);
+
+	FString Error;
+	if (!FlowHMR::ImportCameraJsonFile(JsonPath, Options, *Take, Error))
+	{
+		UE_LOG(LogFlowHMRCameraCommandlet, Error, TEXT("Import failed: %s"), *Error);
+		return 1;
+	}
+	FAssetRegistryModule::AssetCreated(Take);
+
+	UE_LOG(LogFlowHMRCameraCommandlet, Display, TEXT("Imported job '%s' frames [%d, %d) -> %d shots (source frame offset %d, quality %s%s)."),
+		*Take->JobId, Take->FrameStart, Take->FrameEnd, Take->Shots.Num(), Take->SourceTrackStart, *Take->QualityStatus,
+		Take->bQualityDegraded ? *FString::Printf(TEXT(", degraded: %s"), *Take->QualityReason) : TEXT(""));
+	for (const FFlowHMRCameraShot& Shot : Take->Shots)
+	{
+		UE_LOG(LogFlowHMRCameraCommandlet, Display, TEXT("  shot %3d  frames [%4d, %4d)  keys %4d  %s"), Shot.ShotId, Shot.StartFrame, Shot.EndFrame,
+			Shot.Keys.Num(), *StaticEnum<EFlowHMRShotKind>()->GetNameStringByValue((int64)Shot.Kind));
+	}
+
+	bool bAllSaved = SaveAsset(Take);
+
+	if (!FParse::Param(*Params, TEXT("NoLevelSequence")))
+	{
+		if (ULevelSequence* Sequence = UFlowHMRCameraBakeLibrary::BakeLevelSequenceAsset(Take, Dest, TEXT("LS_") + Name, FFlowHMRLevelSequenceBakeOptions()))
+		{
+			bAllSaved &= SaveAsset(Sequence);
+		}
+		else
+		{
+			bAllSaved = false;
+		}
+	}
+
+	if (!FParse::Param(*Params, TEXT("NoCameraAnims")))
+	{
+		const bool bFocal = FParse::Param(*Params, TEXT("CameraAnimFocal"));
+		for (UCameraAnimationSequence* CameraAnim : UFlowHMRCameraBakeLibrary::BakeCameraAnimationSequenceAssets(Take, Dest, TEXT("CAS_") + Name, bFocal))
+		{
+			bAllSaved &= SaveAsset(CameraAnim);
+		}
+	}
+
+	return bAllSaved ? 0 : 1;
+}

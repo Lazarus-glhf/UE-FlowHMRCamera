@@ -1,0 +1,141 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Engine/DataAsset.h"
+#include "FlowHMRCameraTypes.h"
+#include "FlowHMRCameraTake.generated.h"
+
+class UAssetImportData;
+
+/**
+ * A camera recovered by FlowHMR from a video, split into shots.
+ *
+ * Editor-only source of truth for FlowHMR camera data. It is never cooked: Level Sequences and Camera Animation
+ * Sequences baked from it only reference engine classes. A project that wants its own runtime format reads this
+ * asset from editor code (C++, Editor Utility Blueprints or Python) and writes its own runtime asset.
+ */
+UCLASS(BlueprintType)
+class FLOWHMRCAMERAEDITOR_API UFlowHMRCameraTake : public UDataAsset
+{
+	GENERATED_BODY()
+
+public:
+	// ---- Source metadata -------------------------------------------------------------------
+
+	/** FlowHMR job id, when a pairing.json sat next to the imported camera.json. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Source")
+	FString JobId;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Source")
+	float Fps = 30.f;
+
+	/** Source image size in pixels (width, height). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Source")
+	FIntPoint ImageSize = FIntPoint(1920, 1080);
+
+	/** Add to a track-relative frame to get the frame in the normalised 30 fps source video. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Source")
+	int32 SourceTrackStart = 0;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Source")
+	FString SourceWorld;
+
+	/** Ground height in the FlowHMR world, metres (Y up). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Source")
+	float GroundHeightMetres = 0.f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Source|Quality")
+	FString QualityStatus;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Source|Quality")
+	bool bQualityDegraded = false;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Source|Quality")
+	FString QualityReason;
+
+	/** Shot ids FlowHMR recovered with a fallback method. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Source|Quality")
+	TArray<int32> FallbackShotIds;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Source|Quality")
+	bool bPhysicalCalibrationGuaranteed = false;
+
+	// ---- Imported range and shots ----------------------------------------------------------
+
+	/** First imported track-relative frame (inclusive). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Take")
+	int32 FrameStart = 0;
+
+	/** End of the imported range (track-relative, exclusive). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Take")
+	int32 FrameEnd = 0;
+
+	/** Shots in frame order. Shots cut by the import range are clipped to it. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Take")
+	TArray<FFlowHMRCameraShot> Shots;
+
+	// ---- Settings ---------------------------------------------------------------------------
+
+	/** Filmback width used to turn pixel focal lengths into millimetres. Height follows the image aspect. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Camera", meta = (ClampMin = 1.0))
+	float SensorWidth = 36.f;
+
+	/** Options used by re-import. Change these and re-import to pick a different frame range. */
+	UPROPERTY(EditAnywhere, Category = "Import")
+	FFlowHMRCameraImportOptions ImportOptions;
+
+#if WITH_EDITORONLY_DATA
+	UPROPERTY(VisibleAnywhere, Instanced, Category = "Import")
+	TObjectPtr<UAssetImportData> AssetImportData;
+#endif
+
+	// ---- Queries ----------------------------------------------------------------------------
+
+	UFUNCTION(BlueprintPure, Category = "FlowHMR|Camera")
+	int32 GetNumFrames() const { return FrameEnd - FrameStart; }
+
+	UFUNCTION(BlueprintPure, Category = "FlowHMR|Camera")
+	float GetDuration() const { return Fps > 0.f ? GetNumFrames() / Fps : 0.f; }
+
+	UFUNCTION(BlueprintPure, Category = "FlowHMR|Camera")
+	float GetSensorHeight() const { return ImageSize.X > 0 ? SensorWidth * ImageSize.Y / ImageSize.X : SensorWidth; }
+
+	/** Index of the shot containing a track-relative frame, or INDEX_NONE. */
+	UFUNCTION(BlueprintPure, Category = "FlowHMR|Camera")
+	int32 FindShotIndex(int32 Frame) const;
+
+	/** Samples at a (fractional) track-relative frame. Never interpolates across a cut. */
+	UFUNCTION(BlueprintPure, Category = "FlowHMR|Camera")
+	FFlowHMRCameraSample SampleAtFrame(float Frame) const;
+
+	/** Samples at a time in seconds measured from FrameStart. */
+	UFUNCTION(BlueprintPure, Category = "FlowHMR|Camera")
+	FFlowHMRCameraSample SampleAtTime(float Seconds) const { return SampleAtFrame(FrameStart + Seconds * Fps); }
+
+	/** Number of shots in the imported range. */
+	UFUNCTION(BlueprintPure, Category = "FlowHMR|Camera")
+	int32 GetNumShots() const { return Shots.Num(); }
+
+	/** Recovered keys of a shot (empty for an invalid index or a NoCamera shot). */
+	UFUNCTION(BlueprintPure, Category = "FlowHMR|Camera")
+	TArray<FFlowHMRCameraKey> GetShotKeys(int32 ShotIndex) const { return Shots.IsValidIndex(ShotIndex) ? Shots[ShotIndex].Keys : TArray<FFlowHMRCameraKey>(); }
+
+	/** Camera transform of a key (cm, X forward / Y right / Z up). */
+	UFUNCTION(BlueprintPure, Category = "FlowHMR|Camera")
+	static FTransform GetKeyTransform(const FFlowHMRCameraKey& Key) { return Key.GetTransform(); }
+
+	/** Horizontal field of view (degrees) and focal length (mm, for this take's SensorWidth) of a key. */
+	UFUNCTION(BlueprintPure, Category = "FlowHMR|Camera")
+	void GetKeyLens(const FFlowHMRCameraKey& Key, float& HorizontalFOV, float& FocalLength) const;
+
+	/** Fills the lens fields of a sample from pixel focal lengths. */
+	void FillLens(FFlowHMRCameraSample& Sample, float Fx, float Fy) const;
+
+	//~ UObject interface
+	/** Never cooked; references to it from cooked content are reported by the cooker. */
+	virtual bool IsEditorOnly() const override { return true; }
+	virtual void PostInitProperties() override;
+#if WITH_EDITORONLY_DATA
+	virtual void GetAssetRegistryTags(FAssetRegistryTagsContext Context) const override;
+#endif
+};

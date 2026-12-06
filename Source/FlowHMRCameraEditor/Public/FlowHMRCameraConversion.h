@@ -1,0 +1,50 @@
+#pragma once
+
+#include "CoreMinimal.h"
+
+/**
+ * Conversion from FlowHMR camera.json conventions to Unreal.
+ *
+ * FlowHMR world ("paired_motion_y_up_metres"): right-handed, +Y up, metres. This is the same world the
+ * paired motion export uses, and its FBX declares UpAxis=Y, FrontAxis=+Z, CoordAxis=+X.
+ * Unreal's FBX import converts that axis system with (x, y, z) -> (x, z, y), which also flips handedness,
+ * so camera data mapped the same way lines up with the imported body motion.
+ *
+ * FlowHMR extrinsics ("world_to_opencv_camera"): c = R * p + t, with the OpenCV camera looking down +Z,
+ * +X right and +Y down.
+ */
+namespace FlowHMR
+{
+	/** Metres to centimetres. */
+	constexpr double MetresToUnreal = 100.0;
+
+	/** Maps a FlowHMR world direction to Unreal axes (no scaling). */
+	FORCEINLINE FVector MapDirection(const FVector& Source)
+	{
+		return FVector(Source.X, Source.Z, Source.Y);
+	}
+
+	/** Maps a FlowHMR world position in metres to an Unreal position in centimetres. */
+	FORCEINLINE FVector MapPosition(const FVector& SourceMetres)
+	{
+		return MapDirection(SourceMetres) * MetresToUnreal;
+	}
+
+	/**
+	 * Converts a world-to-OpenCV-camera rotation R (row-major, Rows[i][j]) and translation t (metres)
+	 * into an Unreal camera transform (X forward, Y right, Z up), in centimetres.
+	 */
+	FLOWHMRCAMERAEDITOR_API void ConvertExtrinsics(const double R[3][3], const FVector& T, FVector& OutLocation, FQuat& OutRotation);
+
+	/** Horizontal field of view in degrees for a focal length of Fx pixels on an image ImageWidth pixels wide. */
+	FORCEINLINE float FxToHorizontalFOV(float Fx, float ImageWidth)
+	{
+		return Fx > 0.f ? FMath::RadiansToDegrees(2.f * FMath::Atan(0.5f * ImageWidth / Fx)) : 90.f;
+	}
+
+	/** Focal length in mm for a filmback SensorWidthMM wide covering ImageWidth pixels. */
+	FORCEINLINE float FxToFocalLength(float Fx, float ImageWidth, float SensorWidthMM)
+	{
+		return ImageWidth > 0.f ? Fx * SensorWidthMM / ImageWidth : 0.f;
+	}
+}
