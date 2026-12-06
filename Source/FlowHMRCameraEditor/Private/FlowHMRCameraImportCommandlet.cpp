@@ -2,6 +2,7 @@
 #include "FlowHMRCameraBakeLibrary.h"
 #include "FlowHMRCameraImporter.h"
 #include "FlowHMRCameraTake.h"
+#include "Algo/Count.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "CameraAnimationSequence.h"
 #include "LevelSequence.h"
@@ -107,9 +108,21 @@ int32 UFlowHMRCameraImportCommandlet::Main(const FString& Params)
 	if (!FParse::Param(*Params, TEXT("NoCameraAnims")))
 	{
 		const bool bFocal = FParse::Param(*Params, TEXT("CameraAnimFocal"));
-		for (UCameraAnimationSequence* CameraAnim : UFlowHMRCameraBakeLibrary::BakeCameraAnimationSequenceAssets(Take, Dest, TEXT("CAS_") + Name, bFocal))
+		const TArray<UCameraAnimationSequence*> CameraAnims = UFlowHMRCameraBakeLibrary::BakeCameraAnimationSequenceAssets(Take, Dest, TEXT("CAS_") + Name, bFocal);
+		for (UCameraAnimationSequence* CameraAnim : CameraAnims)
 		{
 			bAllSaved &= SaveAsset(CameraAnim);
+		}
+
+		// The library skips (and logs) shots it could not bake; a missing camera animation fails the run.
+		const int32 Expected = Algo::CountIf(Take->Shots, [](const FFlowHMRCameraShot& Shot)
+		{
+			return Shot.Kind == EFlowHMRShotKind::Moving || Shot.Kind == EFlowHMRShotKind::Zoom;
+		});
+		if (CameraAnims.Num() != Expected)
+		{
+			UE_LOG(LogFlowHMRCameraCommandlet, Error, TEXT("Baked %d of %d camera animations."), CameraAnims.Num(), Expected);
+			bAllSaved = false;
 		}
 	}
 
