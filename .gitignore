@@ -1,0 +1,26 @@
+# Unreal build output
+Binaries/
+Intermediate/
+Saved/
+DerivedDataCache/
+
+# IDE / project files
+.vs/
+.vscode/
+.idea/
+*.sln
+*.slnx
+*.suo
+*.opensdf
+*.sdf
+*.VC.db
+*.VC.opendb
+*.pdb
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Automation tests and their fixtures stay local (not published)
+Source/FlowHMRCameraEditor/Private/Tests/
+TestData/

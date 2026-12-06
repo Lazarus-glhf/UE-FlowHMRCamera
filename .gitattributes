@@ -1,0 +1,11 @@
+* text=auto
+
+*.cpp text eol=crlf
+*.h text eol=crlf
+*.cs text eol=crlf
+*.uplugin text eol=crlf
+
+*.uasset binary
+*.umap binary
+*.fbx binary
+*.png binary
