@@ -229,7 +229,7 @@ ULevelSequence* UFlowHMRCameraBakeLibrary::BakeLevelSequence(UFlowHMRCameraTake*
 		UE_LOG(LogFlowHMRCameraBake, Error, TEXT("BakeLevelSequence: the take is empty."));
 		return nullptr;
 	}
-	if (!(Take->Fps > 0.f))
+	if (!FlowHMR::IsSupportedFps(Take->Fps))
 	{
 		UE_LOG(LogFlowHMRCameraBake, Error, TEXT("BakeLevelSequence: the take has no valid fps (%f)."), Take->Fps);
 		return nullptr;
@@ -325,7 +325,7 @@ UCameraAnimationSequence* UFlowHMRCameraBakeLibrary::BakeCameraAnimationSequence
 		UE_LOG(LogFlowHMRCameraBake, Error, TEXT("BakeCameraAnimationSequence: shot %d has no camera."), ShotIndex);
 		return nullptr;
 	}
-	if (!(Take->Fps > 0.f))
+	if (!FlowHMR::IsSupportedFps(Take->Fps))
 	{
 		UE_LOG(LogFlowHMRCameraBake, Error, TEXT("BakeCameraAnimationSequence: the take has no valid fps (%f)."), Take->Fps);
 		return nullptr;

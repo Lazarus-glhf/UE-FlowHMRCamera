@@ -23,7 +23,10 @@ void FlowHMR::ConvertExtrinsics(const double R[3][3], const FVector& T, FVector&
 
 FFrameRate FlowHMR::FpsToFrameRate(double Fps)
 {
-	check(Fps > 0.0);
+	if (!ensureMsgf(IsSupportedFps(Fps), TEXT("Unsupported fps %f"), Fps))
+	{
+		Fps = FMath::IsNaN(Fps) ? 30.0 : FMath::Clamp(Fps, MinFps, MaxFps);
+	}
 	const double Whole = FMath::RoundToDouble(Fps);
 	if (FMath::IsNearlyEqual(Fps, Whole, 1e-3))
 	{
@@ -41,6 +44,10 @@ FFrameRate FlowHMR::TickResolutionFor(const FFrameRate& DisplayRate)
 {
 	// A tick rate of Numerator * K ticks per second puts every frame (Denominator / Numerator s) exactly
 	// K * Denominator ticks apart.
+	if (!ensure(DisplayRate.Numerator > 0 && DisplayRate.Denominator > 0))
+	{
+		return FFrameRate(24000, 1);
+	}
 	const int32 K = FMath::Max(1, FMath::DivideAndRoundUp(24000, DisplayRate.Numerator));
 	return FFrameRate(DisplayRate.Numerator * K, 1);
 }

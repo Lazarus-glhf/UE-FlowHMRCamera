@@ -43,9 +43,19 @@ namespace FlowHMR
 		return Fx > 0.f ? FMath::RadiansToDegrees(2.f * FMath::Atan(0.5f * ImageWidth / Fx)) : 90.f;
 	}
 
+	/** Range of source frame rates the importer accepts and the bakers handle. */
+	constexpr double MinFps = 1.0;
+	constexpr double MaxFps = 1000.0;
+
+	/** True for a frame rate within [MinFps, MaxFps] (false for NaN). */
+	FORCEINLINE bool IsSupportedFps(double Fps)
+	{
+		return Fps >= MinFps && Fps <= MaxFps;
+	}
+
 	/**
 	 * Sequencer frame rate for a source fps. Whole rates map to N/1 and NTSC rates (such as 29.97) to N*1000/1001;
-	 * anything else is kept to 1/1000 fps. Fps must be positive.
+	 * anything else is kept to 1/1000 fps. Fps should be supported (IsSupportedFps); other values are clamped.
 	 */
 	FLOWHMRCAMERAEDITOR_API FFrameRate FpsToFrameRate(double Fps);
 
