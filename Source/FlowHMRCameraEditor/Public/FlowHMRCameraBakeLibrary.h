@@ -71,8 +71,9 @@ public:
 
 	/**
 	 * Moves a newly created object that is not in an asset package yet (for example, one in the transient package) to
-	 * PackagePath/AssetName and registers it. An existing asset of the same class there is replaced, and in-memory
-	 * references to it are redirected to the new one. An existing object of another class is left alone; the call then
+	 * PackagePath/AssetName and registers it. An existing asset of the same class there is replaced: editors open on it
+	 * are closed, in-memory references to it are redirected to the new one, and (as when deleting an asset) the undo
+	 * history is cleared if it still references the old one. An existing object of another class is left alone; the call then
 	 * fails and discards NewAsset. Does not save.
 	 */
 	static bool MoveToAssetPackage(UObject* NewAsset, const FString& PackagePath, const FString& AssetName);

@@ -13,6 +13,8 @@
 #include "MovieScene.h"
 #include "MovieSceneObjectBindingID.h"
 #include "ObjectTools.h"
+#include "Editor.h"
+#include "Subsystems/AssetEditorSubsystem.h"
 #include "Sections/MovieScene3DTransformSection.h"
 #include "Sections/MovieSceneBoolSection.h"
 #include "Sections/MovieSceneCameraCutSection.h"
@@ -409,6 +411,12 @@ bool UFlowHMRCameraBakeLibrary::MoveToAssetPackage(UObject* NewAsset, const FStr
 	constexpr ERenameFlags RenameFlags = REN_DontCreateRedirectors | REN_NonTransactional;
 	if (Existing)
 	{
+		// Asset editors hold the asset in ways reference replacement cannot reach, so close them first, as deleting an
+		// asset does.
+		if (GEditor)
+		{
+			GEditor->GetEditorSubsystem<UAssetEditorSubsystem>()->CloseAllEditorsForAsset(Existing);
+		}
 		// Free the name; the old asset is discarded once references have moved to the new one.
 		Existing->Rename(nullptr, GetTransientPackage(), RenameFlags);
 	}
@@ -419,6 +427,16 @@ bool UFlowHMRCameraBakeLibrary::MoveToAssetPackage(UObject* NewAsset, const FStr
 	{
 		TArray<UObject*> Replaced = { Existing };
 		ObjectTools::ForceReplaceReferences(NewAsset, Replaced);
+
+		// Undo must not bring back the discarded asset: like deleting an asset, clear the transaction buffer when it
+		// still references the old one.
+		bool bIsReferenced = false;
+		bool bIsReferencedByUndo = false;
+		ObjectTools::GatherObjectReferencersForDeletion(Existing, bIsReferenced, bIsReferencedByUndo);
+		if (bIsReferencedByUndo && GEditor)
+		{
+			GEditor->ResetTransaction(NSLOCTEXT("FlowHMRCamera", "ReplaceBakedAsset", "Replace baked FlowHMR asset"));
+		}
 		FlowHMRBake::DiscardObject(Existing);
 	}
 	FAssetRegistryModule::AssetCreated(NewAsset);
