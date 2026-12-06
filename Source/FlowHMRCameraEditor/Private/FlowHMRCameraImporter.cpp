@@ -123,7 +123,7 @@ namespace FlowHMR
 		return JsonText.Contains(TEXT("\"world_to_opencv_camera\"")) && JsonText.Contains(TEXT("\"shot_ids\""));
 	}
 
-	bool ImportCameraJson(const FString& JsonText, const FFlowHMRCameraImportOptions& Options, UFlowHMRCameraTake& Take, FString& OutError)
+	bool ParseCameraJson(const FString& JsonText, const FFlowHMRCameraImportOptions& Options, FFlowHMRParsedCamera& Out, FString& OutError)
 	{
 		using namespace Private;
 
@@ -174,31 +174,27 @@ namespace FlowHMR
 			return false;
 		}
 
-		// Metadata.
-		Take.Modify();
-		Take.Fps = (float)Root->GetNumberField(TEXT("fps"));
-		Take.ImageSize = FIntPoint((int32)(*ImageSizeHW)[1]->AsNumber(), (int32)(*ImageSizeHW)[0]->AsNumber());
-		Take.SourceTrackStart = Root->GetIntegerField(TEXT("source_track_start"));
-		Take.SourceWorld = Root->GetStringField(TEXT("world"));
-		Root->TryGetNumberField(TEXT("ground_y_m"), Take.GroundHeightMetres);
-		Root->TryGetBoolField(TEXT("physical_calibration_guaranteed"), Take.bPhysicalCalibrationGuaranteed);
+		// Parse into a fresh result; the caller's data is only replaced once everything has been read.
+		FFlowHMRParsedCamera Parsed;
+		Parsed.Fps = (float)Root->GetNumberField(TEXT("fps"));
+		Parsed.ImageSize = FIntPoint((int32)(*ImageSizeHW)[1]->AsNumber(), (int32)(*ImageSizeHW)[0]->AsNumber());
+		Root->TryGetNumberField(TEXT("source_track_start"), Parsed.SourceTrackStart);
+		Root->TryGetStringField(TEXT("world"), Parsed.SourceWorld);
+		Root->TryGetNumberField(TEXT("ground_y_m"), Parsed.GroundHeightMetres);
+		Root->TryGetBoolField(TEXT("physical_calibration_guaranteed"), Parsed.bPhysicalCalibrationGuaranteed);
 
-		Take.QualityStatus.Reset();
-		Take.QualityReason.Reset();
-		Take.bQualityDegraded = false;
-		Take.FallbackShotIds.Reset();
 		const TSharedPtr<FJsonObject>* Quality = nullptr;
 		if (Root->TryGetObjectField(TEXT("quality"), Quality))
 		{
-			(*Quality)->TryGetStringField(TEXT("status"), Take.QualityStatus);
-			(*Quality)->TryGetStringField(TEXT("reason"), Take.QualityReason);
-			(*Quality)->TryGetBoolField(TEXT("degraded"), Take.bQualityDegraded);
+			(*Quality)->TryGetStringField(TEXT("status"), Parsed.QualityStatus);
+			(*Quality)->TryGetStringField(TEXT("reason"), Parsed.QualityReason);
+			(*Quality)->TryGetBoolField(TEXT("degraded"), Parsed.bQualityDegraded);
 			const FJsonArray* Fallback = nullptr;
 			if ((*Quality)->TryGetArrayField(TEXT("fallback_shots"), Fallback))
 			{
 				for (const TSharedPtr<FJsonValue>& Id : *Fallback)
 				{
-					Take.FallbackShotIds.Add((int32)Id->AsNumber());
+					Parsed.FallbackShotIds.Add((int32)Id->AsNumber());
 				}
 			}
 		}
@@ -248,15 +244,15 @@ namespace FlowHMR
 			ClassifyShot(Shot, Options);
 		}
 
-		Take.Shots = MoveTemp(Shots);
-		Take.FrameStart = FirstFrame;
-		Take.FrameEnd = LastFrame + 1;
-		Take.ImportOptions = Options;
-		Take.MarkPackageDirty();
+		Parsed.Shots = MoveTemp(Shots);
+		Parsed.FrameStart = FirstFrame;
+		Parsed.FrameEnd = LastFrame + 1;
+		Parsed.Options = Options;
+		Out = MoveTemp(Parsed);
 		return true;
 	}
 
-	bool ImportCameraJsonFile(const FString& Filename, const FFlowHMRCameraImportOptions& Options, UFlowHMRCameraTake& Take, FString& OutError)
+	bool ParseCameraJsonFile(const FString& Filename, const FFlowHMRCameraImportOptions& Options, FFlowHMRParsedCamera& Out, FString& OutError)
 	{
 		FString JsonText;
 		if (!FFileHelper::LoadFileToString(JsonText, *Filename))
@@ -265,16 +261,65 @@ namespace FlowHMR
 			return false;
 		}
 
-		if (!ImportCameraJson(JsonText, Options, Take, OutError))
+		FFlowHMRParsedCamera Parsed;
+		if (!ParseCameraJson(JsonText, Options, Parsed, OutError))
 		{
 			return false;
 		}
+		Parsed.SourceFilename = FPaths::ConvertRelativePathToFull(Filename);
+		Parsed.JobId = Private::FindJobId(Filename);
+		Out = MoveTemp(Parsed);
+		return true;
+	}
 
-		Take.JobId = Private::FindJobId(Filename);
-		if (Take.AssetImportData)
+	void ApplyParsedCamera(const FFlowHMRParsedCamera& Parsed, UFlowHMRCameraTake& Take)
+	{
+		Take.Modify();
+		Take.Fps = Parsed.Fps;
+		Take.ImageSize = Parsed.ImageSize;
+		Take.SourceTrackStart = Parsed.SourceTrackStart;
+		Take.SourceWorld = Parsed.SourceWorld;
+		Take.GroundHeightMetres = Parsed.GroundHeightMetres;
+		Take.bPhysicalCalibrationGuaranteed = Parsed.bPhysicalCalibrationGuaranteed;
+		Take.QualityStatus = Parsed.QualityStatus;
+		Take.QualityReason = Parsed.QualityReason;
+		Take.bQualityDegraded = Parsed.bQualityDegraded;
+		Take.FallbackShotIds = Parsed.FallbackShotIds;
+		Take.Shots = Parsed.Shots;
+		Take.FrameStart = Parsed.FrameStart;
+		Take.FrameEnd = Parsed.FrameEnd;
+		Take.ImportOptions = Parsed.Options;
+
+		if (!Parsed.SourceFilename.IsEmpty())
 		{
-			Take.AssetImportData->Update(FPaths::ConvertRelativePathToFull(Filename));
+			Take.JobId = Parsed.JobId;
+			if (Take.AssetImportData)
+			{
+				Take.AssetImportData->Update(Parsed.SourceFilename);
+			}
 		}
+		Take.MarkPackageDirty();
+	}
+
+	bool ImportCameraJson(const FString& JsonText, const FFlowHMRCameraImportOptions& Options, UFlowHMRCameraTake& Take, FString& OutError)
+	{
+		FFlowHMRParsedCamera Parsed;
+		if (!ParseCameraJson(JsonText, Options, Parsed, OutError))
+		{
+			return false;
+		}
+		ApplyParsedCamera(Parsed, Take);
+		return true;
+	}
+
+	bool ImportCameraJsonFile(const FString& Filename, const FFlowHMRCameraImportOptions& Options, UFlowHMRCameraTake& Take, FString& OutError)
+	{
+		FFlowHMRParsedCamera Parsed;
+		if (!ParseCameraJsonFile(Filename, Options, Parsed, OutError))
+		{
+			return false;
+		}
+		ApplyParsedCamera(Parsed, Take);
 		return true;
 	}
 }
