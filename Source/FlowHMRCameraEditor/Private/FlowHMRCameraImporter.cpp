@@ -160,9 +160,20 @@ namespace FlowHMR
 		}
 
 		const int32 NumFrames = RTs->Num();
-		if (Ks->Num() != NumFrames || Valid->Num() != NumFrames || ShotIds->Num() != NumFrames || ImageSizeHW->Num() != 2)
+		if (Ks->Num() != NumFrames || Valid->Num() != NumFrames || ShotIds->Num() != NumFrames)
 		{
 			OutError = TEXT("camera.json per-frame arrays have different lengths.");
+			return false;
+		}
+
+		double ImageHeight = 0.0;
+		double ImageWidth = 0.0;
+		// Check the JSON type: TryGetNumber would also accept numeric strings.
+		if (ImageSizeHW->Num() != 2 || (*ImageSizeHW)[0]->Type != EJson::Number || (*ImageSizeHW)[1]->Type != EJson::Number
+			|| !(*ImageSizeHW)[0]->TryGetNumber(ImageHeight) || !(*ImageSizeHW)[1]->TryGetNumber(ImageWidth)
+			|| !(ImageHeight >= 1.0 && ImageHeight <= MAX_int32) || !(ImageWidth >= 1.0 && ImageWidth <= MAX_int32))
+		{
+			OutError = TEXT("camera.json 'image_size_hw' must be two positive numbers [height, width].");
 			return false;
 		}
 
@@ -184,7 +195,7 @@ namespace FlowHMR
 			return false;
 		}
 		Parsed.Fps = (float)Fps;
-		Parsed.ImageSize = FIntPoint((int32)(*ImageSizeHW)[1]->AsNumber(), (int32)(*ImageSizeHW)[0]->AsNumber());
+		Parsed.ImageSize = FIntPoint((int32)ImageWidth, (int32)ImageHeight);
 		Root->TryGetNumberField(TEXT("source_track_start"), Parsed.SourceTrackStart);
 		Root->TryGetStringField(TEXT("world"), Parsed.SourceWorld);
 		Root->TryGetNumberField(TEXT("ground_y_m"), Parsed.GroundHeightMetres);
