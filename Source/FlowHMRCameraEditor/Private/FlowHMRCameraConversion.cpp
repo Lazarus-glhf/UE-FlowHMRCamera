@@ -32,8 +32,9 @@ FFrameRate FlowHMR::FpsToFrameRate(double Fps)
 	{
 		return FFrameRate((int32)Whole, 1);
 	}
+	// NTSC rates are often written rounded to two decimals (23.98, 29.97, 59.94), so allow 0.01 here.
 	const double NtscBase = FMath::RoundToDouble(Fps * 1.001);
-	if (FMath::IsNearlyEqual(Fps, NtscBase * 1000.0 / 1001.0, 1e-3))
+	if (FMath::IsNearlyEqual(Fps, NtscBase * 1000.0 / 1001.0, 1e-2))
 	{
 		return FFrameRate((int32)NtscBase * 1000, 1001);
 	}
