@@ -2,6 +2,7 @@
 #include "FlowHMRCameraBakeLibrary.h"
 #include "FlowHMRCameraBakeUtils.h"
 #include "FlowHMRCameraImporter.h"
+#include "FlowHMRCameraNaming.h"
 #include "FlowHMRCameraTake.h"
 #include "Algo/Count.h"
 #include "AssetRegistry/AssetRegistryModule.h"
@@ -18,10 +19,9 @@ DEFINE_LOG_CATEGORY_STATIC(LogFlowHMRCameraCommandlet, Log, All);
 
 namespace FlowHMR::ImportCommandlet
 {
-	/** Asset name prefixes: <Prefix><Name>. */
-	const TCHAR* const TakeAssetPrefix = TEXT("CT_");
-	const TCHAR* const LevelSequenceAssetPrefix = TEXT("LS_");
-	const TCHAR* const CameraAnimAssetPrefix = TEXT("CAS_");
+	using Naming::TakeAssetPrefix;
+	using Naming::LevelSequenceAssetPrefix;
+	using Naming::CameraAnimAssetPrefix;
 
 	/** Command line of the FlowHMRCameraImport commandlet (see UFlowHMRCameraImportCommandlet). */
 	struct FImportCommandletArgs
@@ -30,7 +30,10 @@ namespace FlowHMR::ImportCommandlet
 		FString JsonPath;
 		/** Package path the assets are created in. */
 		FString Dest = TEXT("/Game/FlowHMR");
-		/** Base asset name; defaults to the name of the directory holding the camera.json. */
+		/**
+		 * Base asset name; defaults to the name of the directory holding the camera.json, made usable in an asset name
+		 * (see Naming::GetSourceDirectoryName). Unlike the import window, the default never depends on the file name.
+		 */
 		FString Name;
 		int32 FrameStart = 0;
 		int32 FrameEnd = -1;
@@ -54,7 +57,7 @@ namespace FlowHMR::ImportCommandlet
 		FParse::Value(*Params, TEXT("Dest="), OutArgs.Dest, /*bShouldStopOnSeparator*/ false);
 		if (!FParse::Value(*Params, TEXT("Name="), OutArgs.Name, /*bShouldStopOnSeparator*/ false))
 		{
-			OutArgs.Name = FPaths::GetBaseFilename(FPaths::GetPath(OutArgs.JsonPath));
+			OutArgs.Name = Naming::GetSourceDirectoryName(OutArgs.JsonPath);
 		}
 
 		FParse::Value(*Params, TEXT("FrameStart="), OutArgs.FrameStart);

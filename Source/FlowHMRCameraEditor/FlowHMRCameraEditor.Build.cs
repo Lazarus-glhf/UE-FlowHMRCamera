@@ -27,6 +27,12 @@ public class FlowHMRCameraEditor : ModuleRules
 			"MovieSceneTools",
 			"SequencerScripting",
 			"SequencerScriptingEditor",
+			"Slate",
+			"SlateCore",
+			"InputCore",
+			"PropertyEditor",
+			"MainFrame",
+			"ToolWidgets",
 		});
 	}
 }
