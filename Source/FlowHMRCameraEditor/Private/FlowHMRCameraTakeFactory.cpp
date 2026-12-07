@@ -37,7 +37,8 @@ bool UFlowHMRCameraTakeFactory::FactoryCanImport(const FString& Filename)
 UObject* UFlowHMRCameraTakeFactory::FactoryCreateFile(UClass* InClass, UObject* InParent, FName InName, EObjectFlags Flags,
 	const FString& Filename, const TCHAR* Parms, FFeedbackContext* Warn, bool& bOutOperationCanceled)
 {
-	GEditor->GetEditorSubsystem<UImportSubsystem>()->BroadcastAssetPreImport(this, InClass, InParent, InName, TEXT("json"));
+	UImportSubsystem* ImportSubsystem = GEditor->GetEditorSubsystem<UImportSubsystem>();
+	ImportSubsystem->BroadcastAssetPreImport(this, InClass, InParent, InName, TEXT("json"));
 
 	// Parse before creating the asset, so a bad file leaves no half-imported take behind.
 	FFlowHMRParsedCamera Parsed;
@@ -45,15 +46,16 @@ UObject* UFlowHMRCameraTakeFactory::FactoryCreateFile(UClass* InClass, UObject* 
 	if (!FlowHMR::ParseCameraJsonFile(Filename, ImportOptions, Parsed, Error))
 	{
 		Warn->Logf(ELogVerbosity::Error, TEXT("FlowHMR camera import failed: %s"), *Error);
-		GEditor->GetEditorSubsystem<UImportSubsystem>()->BroadcastAssetPostImport(this, nullptr);
+		ImportSubsystem->BroadcastAssetPostImport(this, nullptr);
 		return nullptr;
 	}
 
 	UFlowHMRCameraTake* Take = NewObject<UFlowHMRCameraTake>(InParent, InClass, InName, Flags | RF_Transactional);
 	FlowHMR::ApplyParsedCamera(Parsed, *Take);
 
-	UE_LOG(LogFlowHMRCameraImport, Log, TEXT("Imported %s: frames [%d, %d), %d shots."), *Filename, Take->FrameStart, Take->FrameEnd, Take->Shots.Num());
-	GEditor->GetEditorSubsystem<UImportSubsystem>()->BroadcastAssetPostImport(this, Take);
+	UE_LOG(LogFlowHMRCameraImport, Log, TEXT("Imported %s: frames [%d, %d), %d shots."),
+		*Filename, Take->FrameStart, Take->FrameEnd, Take->Shots.Num());
+	ImportSubsystem->BroadcastAssetPostImport(this, Take);
 	return Take;
 }
 

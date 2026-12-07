@@ -30,27 +30,9 @@ void UFlowHMRCameraTake::GetAssetRegistryTags(FAssetRegistryTagsContext Context)
 
 int32 UFlowHMRCameraTake::FindShotIndex(int32 Frame) const
 {
-	// Shots are sorted and contiguous within the imported range.
-	int32 Low = 0;
-	int32 High = Shots.Num() - 1;
-	while (Low <= High)
-	{
-		const int32 Mid = (Low + High) / 2;
-		const FFlowHMRCameraShot& Shot = Shots[Mid];
-		if (Frame < Shot.StartFrame)
-		{
-			High = Mid - 1;
-		}
-		else if (Frame >= Shot.EndFrame)
-		{
-			Low = Mid + 1;
-		}
-		else
-		{
-			return Mid;
-		}
-	}
-	return INDEX_NONE;
+	// Shots are sorted and do not overlap, so the only candidate is the last shot starting at or before Frame.
+	const int32 Candidate = Algo::UpperBoundBy(Shots, Frame, [](const FFlowHMRCameraShot& Shot) { return Shot.StartFrame; }) - 1;
+	return Shots.IsValidIndex(Candidate) && Shots[Candidate].ContainsFrame(Frame) ? Candidate : INDEX_NONE;
 }
 
 void UFlowHMRCameraTake::GetKeyLens(const FFlowHMRCameraKey& Key, float& HorizontalFOV, float& FocalLength) const
@@ -87,28 +69,38 @@ FFlowHMRCameraSample UFlowHMRCameraTake::SampleAtFrame(float Frame) const
 		return Sample;
 	}
 
-	// Each key covers the frame interval [Frame, Frame + 1). Outside the recovered span of this shot the nearest key
-	// is held but reported as invalid.
-	if (Frame <= Keys[0].Frame || Frame >= Keys.Last().Frame)
+	// Outside [first key, last key] there is nothing to interpolate, so the nearest key is held. Each key covers the
+	// frame interval [Frame, Frame + 1): the held key is valid exactly on the first key and up to one frame after the
+	// last key, and invalid before the first key or further after the last one.
+	auto HoldKey = [this, &Sample](const FFlowHMRCameraKey& Key, bool bValid)
 	{
-		const bool bBeforeFirst = Frame < Keys[0].Frame;
-		const FFlowHMRCameraKey& Key = Frame <= Keys[0].Frame ? Keys[0] : Keys.Last();
-		Sample.bValid = !bBeforeFirst && Frame < Keys.Last().Frame + 1;
+		Sample.bValid = bValid;
 		Sample.Transform = Key.GetTransform();
 		FillLens(Sample, Key.Fx, Key.Fy);
 		return Sample;
+	};
+
+	const FFlowHMRCameraKey& FirstKey = Keys[0];
+	const FFlowHMRCameraKey& LastKey = Keys.Last();
+	if (Frame <= FirstKey.Frame)
+	{
+		return HoldKey(FirstKey, /*bValid*/ Frame >= FirstKey.Frame);
+	}
+	if (Frame >= LastKey.Frame)
+	{
+		return HoldKey(LastKey, /*bValid*/ Frame < LastKey.Frame + 1);
 	}
 
-	// First key strictly after Frame.
-	const int32 Next = Algo::UpperBoundBy(Keys, Frame, [](const FFlowHMRCameraKey& Key) { return (float)Key.Frame; });
-	const FFlowHMRCameraKey& A = Keys[Next - 1];
-	const FFlowHMRCameraKey& B = Keys[Next];
-	const float Alpha = (Frame - A.Frame) / float(B.Frame - A.Frame);
+	// Between two keys: interpolate from the last key at or before Frame to the first key after it.
+	const int32 NextIndex = Algo::UpperBoundBy(Keys, Frame, [](const FFlowHMRCameraKey& Key) { return static_cast<float>(Key.Frame); });
+	const FFlowHMRCameraKey& PrevKey = Keys[NextIndex - 1];
+	const FFlowHMRCameraKey& NextKey = Keys[NextIndex];
+	const float Alpha = (Frame - PrevKey.Frame) / static_cast<float>(NextKey.Frame - PrevKey.Frame);
 
 	Sample.bValid = true;
 	Sample.Transform = FTransform(
-		FQuat::Slerp(A.Rotation, B.Rotation, Alpha).GetNormalized(),
-		FMath::Lerp(A.Location, B.Location, (double)Alpha));
-	FillLens(Sample, FMath::Lerp(A.Fx, B.Fx, Alpha), FMath::Lerp(A.Fy, B.Fy, Alpha));
+		FQuat::Slerp(PrevKey.Rotation, NextKey.Rotation, Alpha).GetNormalized(),
+		FMath::Lerp(PrevKey.Location, NextKey.Location, static_cast<double>(Alpha)));
+	FillLens(Sample, FMath::Lerp(PrevKey.Fx, NextKey.Fx, Alpha), FMath::Lerp(PrevKey.Fy, NextKey.Fy, Alpha));
 	return Sample;
 }

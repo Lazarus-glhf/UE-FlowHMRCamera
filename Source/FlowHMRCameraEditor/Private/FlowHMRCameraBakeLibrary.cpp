@@ -1,4 +1,5 @@
 #include "FlowHMRCameraBakeLibrary.h"
+#include "FlowHMRCameraBakeUtils.h"
 #include "FlowHMRCameraTake.h"
 #include "FlowHMRCameraConversion.h"
 #include "AssetRegistry/AssetRegistryModule.h"
@@ -31,10 +32,37 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogFlowHMRCameraBake, Log, All);
 
-namespace FlowHMRBake
+namespace FlowHMR::Bake
 {
+	/** Seconds of working and view range added before and after the playback range of a baked sequence. */
+	constexpr double ViewRangePaddingSeconds = 0.5;
+
+	/** Lens limits the baked CineCamera templates are widened to (mm). */
+	constexpr float BakedMinFocalLength = 1.f;
+	constexpr float BakedMaxFocalLength = 2000.f;
+
+	/** Sections created for one shot's camera. */
+	using FShotSections = TArray<UMovieSceneSection*, TInlineAllocator<4>>;
+
+	/** Converts take frames to ticks of a baked movie scene whose frame 0 is the take frame FirstTakeFrame. */
+	struct FTakeFrameToTick
+	{
+		const UMovieScene& MovieScene;
+		int32 FirstTakeFrame;
+
+		FFrameNumber operator()(int32 TakeFrame) const
+		{
+			return UFlowHMRCameraBakeLibrary::LocalFrameToTick(MovieScene, TakeFrame - FirstTakeFrame);
+		}
+
+		TRange<FFrameNumber> ShotRange(const FFlowHMRCameraShot& Shot) const
+		{
+			return TRange<FFrameNumber>((*this)(Shot.StartFrame), (*this)(Shot.EndFrame));
+		}
+	};
+
 	/** Drops an object that will not become (or stay) an asset, so nothing saves it and GC can collect it. */
-	static void DiscardObject(UObject* Object)
+	void DiscardObject(UObject* Object)
 	{
 		if (Object)
 		{
@@ -43,11 +71,17 @@ namespace FlowHMRBake
 		}
 	}
 
-	static void SetupMovieScene(UMovieScene& MovieScene, int32 NumFrames, float Fps)
+	/** Focal length in mm of a key for the take's image width and filmback. */
+	float KeyFocalLength(const UFlowHMRCameraTake& Take, const FFlowHMRCameraKey& Key)
+	{
+		return FxToFocalLength(Key.Fx, Take.ImageSize.X, Take.SensorWidth);
+	}
+
+	void SetupMovieScene(UMovieScene& MovieScene, int32 NumFrames, float Fps)
 	{
 		// Set the tick resolution before anything is keyed so source frames land exactly on ticks.
-		const FFrameRate DisplayRate = FlowHMR::FpsToFrameRate(Fps);
-		MovieScene.SetTickResolutionDirectly(FlowHMR::TickResolutionFor(DisplayRate));
+		const FFrameRate DisplayRate = FpsToFrameRate(Fps);
+		MovieScene.SetTickResolutionDirectly(TickResolutionFor(DisplayRate));
 		MovieScene.SetDisplayRate(DisplayRate);
 
 		const FFrameNumber End = UFlowHMRCameraBakeLibrary::LocalFrameToTick(MovieScene, NumFrames);
@@ -55,13 +89,13 @@ namespace FlowHMRBake
 
 		const double Duration = DisplayRate.AsSeconds(FFrameTime(NumFrames));
 #if WITH_EDITORONLY_DATA
-		MovieScene.SetWorkingRange(-0.5, Duration + 0.5);
-		MovieScene.SetViewRange(-0.5, Duration + 0.5);
+		MovieScene.SetWorkingRange(-ViewRangePaddingSeconds, Duration + ViewRangePaddingSeconds);
+		MovieScene.SetViewRange(-ViewRangePaddingSeconds, Duration + ViewRangePaddingSeconds);
 #endif
 	}
 
 	/** Adds a legacy spawnable CineCamera binding, the same way the template sequence factory does. */
-	static FGuid AddSpawnableCineCamera(UMovieSceneSequence& Sequence, const FString& Name, ACineCameraActor*& OutTemplate)
+	FGuid AddSpawnableCineCamera(UMovieSceneSequence& Sequence, const FString& Name, ACineCameraActor*& OutTemplate)
 	{
 		UMovieScene* MovieScene = Sequence.GetMovieScene();
 
@@ -83,7 +117,7 @@ namespace FlowHMRBake
 		return FGuid();
 	}
 
-	static UMovieSceneBoolSection* AddSpawnTrack(UMovieScene& MovieScene, const FGuid& Guid, const TRange<FFrameNumber>& Range)
+	UMovieSceneBoolSection* AddSpawnSection(UMovieScene& MovieScene, const FGuid& Guid, const TRange<FFrameNumber>& Range)
 	{
 		UMovieSceneSpawnTrack* SpawnTrack = MovieScene.AddTrack<UMovieSceneSpawnTrack>(Guid);
 		UMovieSceneBoolSection* SpawnSection = Cast<UMovieSceneBoolSection>(SpawnTrack->CreateNewSection());
@@ -93,14 +127,15 @@ namespace FlowHMRBake
 		return SpawnSection;
 	}
 
-	static void ConfigureCameraTemplate(ACineCameraActor& Template, const UFlowHMRCameraTake& Take, float InitialFocalLength, bool bDisableFocus)
+	void ConfigureCameraTemplate(ACineCameraActor& Template, const UFlowHMRCameraTake& Take, float InitialFocalLength,
+		bool bDisableFocus)
 	{
 		UCineCameraComponent* Camera = Template.GetCineCameraComponent();
 		Camera->Filmback.SensorWidth = Take.SensorWidth;
 		Camera->Filmback.SensorHeight = Take.GetSensorHeight();
 		Camera->Filmback.SensorAspectRatio = Take.SensorWidth / Take.GetSensorHeight();
-		Camera->LensSettings.MinFocalLength = FMath::Min(Camera->LensSettings.MinFocalLength, 1.f);
-		Camera->LensSettings.MaxFocalLength = FMath::Max(Camera->LensSettings.MaxFocalLength, 2000.f);
+		Camera->LensSettings.MinFocalLength = FMath::Min(Camera->LensSettings.MinFocalLength, BakedMinFocalLength);
+		Camera->LensSettings.MaxFocalLength = FMath::Max(Camera->LensSettings.MaxFocalLength, BakedMaxFocalLength);
 		if (InitialFocalLength > 0.f)
 		{
 			Camera->CurrentFocalLength = InitialFocalLength;
@@ -112,7 +147,8 @@ namespace FlowHMRBake
 	}
 
 	/** Binds the template's CineCameraComponent as a child possessable and adds a CurrentFocalLength track. */
-	static UMovieSceneFloatSection* AddFocalLengthSection(UMovieSceneSequence& Sequence, const FGuid& CameraGuid, ACineCameraActor& Template, const TRange<FFrameNumber>& Range)
+	UMovieSceneFloatSection* AddFocalLengthSection(UMovieSceneSequence& Sequence, const FGuid& CameraGuid, ACineCameraActor& Template,
+		const TRange<FFrameNumber>& Range)
 	{
 		UMovieScene* MovieScene = Sequence.GetMovieScene();
 		UCineCameraComponent* Component = Template.GetCineCameraComponent();
@@ -133,7 +169,12 @@ namespace FlowHMRBake
 		return Section;
 	}
 
-	static UMovieScene3DTransformSection* AddTransformSection(UMovieScene& MovieScene, const FGuid& Guid, const TRange<FFrameNumber>& Range)
+	FMovieSceneFloatChannel* GetFocalLengthChannel(UMovieSceneFloatSection& Section)
+	{
+		return Section.GetChannelProxy().GetChannel<FMovieSceneFloatChannel>(0);
+	}
+
+	UMovieScene3DTransformSection* AddTransformSection(UMovieScene& MovieScene, const FGuid& Guid, const TRange<FFrameNumber>& Range)
 	{
 		UMovieScene3DTransformTrack* Track = MovieScene.AddTrack<UMovieScene3DTransformTrack>(Guid);
 		UMovieScene3DTransformSection* Section = Cast<UMovieScene3DTransformSection>(Track->CreateNewSection());
@@ -142,9 +183,40 @@ namespace FlowHMRBake
 		return Section;
 	}
 
+	UMovieSceneCameraCutSection* AddCameraCutSection(UMovieSceneCameraCutTrack& CutTrack, const FGuid& CameraGuid,
+		const TRange<FFrameNumber>& Range)
+	{
+		UMovieSceneCameraCutSection* Cut = NewObject<UMovieSceneCameraCutSection>(&CutTrack, NAME_None, RF_Transactional);
+		Cut->SetRange(Range);
+		Cut->SetCameraBindingID(UE::MovieScene::FRelativeObjectBindingID(CameraGuid));
+		CutTrack.AddSection(*Cut);
+		return Cut;
+	}
+
+	/** Moves the end of each section to End (exclusive). Past its last key a section holds the last value. */
+	void ExtendSections(TConstArrayView<UMovieSceneSection*> Sections, FFrameNumber End)
+	{
+		for (UMovieSceneSection* Section : Sections)
+		{
+			// SetEndFrame(FFrameNumber) would make an inclusive bound; keep section ends exclusive.
+			Section->SetEndFrame(TRangeBound<FFrameNumber>::Exclusive(End));
+		}
+	}
+
 	/** Keys location and rotation. Euler angles are unwound against the previous key so curves stay continuous. */
 	struct FTransformKeyer
 	{
+		/** Double channels of a 3D transform section, in order (scale X/Y/Z follow and are not keyed). */
+		enum EChannel : int32
+		{
+			LocationX,
+			LocationY,
+			LocationZ,
+			RotationRoll,
+			RotationPitch,
+			RotationYaw,
+		};
+
 		TArrayView<FMovieSceneDoubleChannel*> Channels;
 		TOptional<FRotator> Previous;
 
@@ -164,7 +236,9 @@ namespace FlowHMRBake
 
 		double DistanceToPrevious(const FRotator& Euler) const
 		{
-			return FMath::Abs(Euler.Pitch - Previous->Pitch) + FMath::Abs(Euler.Yaw - Previous->Yaw) + FMath::Abs(Euler.Roll - Previous->Roll);
+			return FMath::Abs(Euler.Pitch - Previous->Pitch)
+				+ FMath::Abs(Euler.Yaw - Previous->Yaw)
+				+ FMath::Abs(Euler.Roll - Previous->Roll);
 		}
 
 		void AddKey(FFrameNumber Tick, const FVector& Location, const FQuat& Rotation)
@@ -180,21 +254,49 @@ namespace FlowHMRBake
 			}
 			Previous = Euler;
 
-			// Channel order: location X/Y/Z, rotation X (roll) / Y (pitch) / Z (yaw), scale X/Y/Z.
-			Channels[0]->AddLinearKey(Tick, Location.X);
-			Channels[1]->AddLinearKey(Tick, Location.Y);
-			Channels[2]->AddLinearKey(Tick, Location.Z);
-			Channels[3]->AddLinearKey(Tick, Euler.Roll);
-			Channels[4]->AddLinearKey(Tick, Euler.Pitch);
-			Channels[5]->AddLinearKey(Tick, Euler.Yaw);
+			Channels[LocationX]->AddLinearKey(Tick, Location.X);
+			Channels[LocationY]->AddLinearKey(Tick, Location.Y);
+			Channels[LocationZ]->AddLinearKey(Tick, Location.Z);
+			Channels[RotationRoll]->AddLinearKey(Tick, Euler.Roll);
+			Channels[RotationPitch]->AddLinearKey(Tick, Euler.Pitch);
+			Channels[RotationYaw]->AddLinearKey(Tick, Euler.Yaw);
 		}
 	};
+
+	/**
+	 * Keys every recovered key of a shot into TransformSection and, when given, FocalChannel. With RelativeTo set, the
+	 * transform is keyed relative to it, in its space; otherwise it is keyed as is.
+	 */
+	void KeyShot(const UFlowHMRCameraTake& Take, const FFlowHMRCameraShot& Shot, const FTakeFrameToTick& ToTick,
+		UMovieScene3DTransformSection& TransformSection, FMovieSceneFloatChannel* FocalChannel,
+		const TOptional<FTransform>& RelativeTo = {})
+	{
+		FTransformKeyer TransformKeys(TransformSection);
+		for (const FFlowHMRCameraKey& Key : Shot.Keys)
+		{
+			const FFrameNumber Tick = ToTick(Key.Frame);
+			if (RelativeTo.IsSet())
+			{
+				const FTransform Relative = Key.GetTransform().GetRelativeTransform(RelativeTo.GetValue());
+				TransformKeys.AddKey(Tick, Relative.GetLocation(), Relative.GetRotation());
+			}
+			else
+			{
+				TransformKeys.AddKey(Tick, Key.Location, Key.Rotation);
+			}
+
+			if (FocalChannel)
+			{
+				FocalChannel->AddLinearKey(Tick, KeyFocalLength(Take, Key));
+			}
+		}
+	}
 
 	/**
 	 * Suffix that keeps names derived from a shot id unique: empty when the id is used by one shot only, otherwise
 	 * "_F<start frame>" (the importer starts a new shot whenever the id changes, so an id can come back later).
 	 */
-	static FString DuplicateShotSuffix(const UFlowHMRCameraTake& Take, const FFlowHMRCameraShot& Shot)
+	FString DuplicateShotSuffix(const UFlowHMRCameraTake& Take, const FFlowHMRCameraShot& Shot)
 	{
 		int32 Uses = 0;
 		for (const FFlowHMRCameraShot& Other : Take.Shots)
@@ -204,7 +306,47 @@ namespace FlowHMRBake
 		return Uses > 1 ? FString::Printf(TEXT("_F%d"), Shot.StartFrame) : FString();
 	}
 
-	static UClass* FindCameraAnimationSequenceFactoryClass()
+	/**
+	 * Adds a spawnable CineCamera keyed with a shot's camera, and a camera cut to it over the shot. Adds every section it
+	 * creates to OutSections. Returns false if the camera could not be created.
+	 */
+	bool BakeShotCamera(UMovieSceneSequence& Sequence, UMovieSceneCameraCutTrack& CutTrack, const UFlowHMRCameraTake& Take,
+		const FFlowHMRCameraShot& Shot, const FTakeFrameToTick& ToTick, const FFlowHMRLevelSequenceBakeOptions& Options,
+		FShotSections& OutSections)
+	{
+		UMovieScene& MovieScene = *Sequence.GetMovieScene();
+		const TRange<FFrameNumber> ShotRange = ToTick.ShotRange(Shot);
+		const FString CameraName = FString::Printf(TEXT("Shot_%03d%s_Camera"), Shot.ShotId, *DuplicateShotSuffix(Take, Shot));
+
+		ACineCameraActor* Template = nullptr;
+		const FGuid CameraGuid = AddSpawnableCineCamera(Sequence, CameraName, Template);
+		if (!CameraGuid.IsValid() || !Template)
+		{
+			UE_LOG(LogFlowHMRCameraBake, Error, TEXT("BakeLevelSequence: could not create a spawnable CineCamera."));
+			return false;
+		}
+		ConfigureCameraTemplate(*Template, Take, KeyFocalLength(Take, Shot.Keys[0]), Options.bDisableFocus);
+
+		OutSections.Add(AddSpawnSection(MovieScene, CameraGuid, ShotRange));
+
+		UMovieScene3DTransformSection* TransformSection = AddTransformSection(MovieScene, CameraGuid, ShotRange);
+		OutSections.Add(TransformSection);
+
+		FMovieSceneFloatChannel* FocalChannel = nullptr;
+		if (Options.bBakeFocalLength)
+		{
+			UMovieSceneFloatSection* FocalSection = AddFocalLengthSection(Sequence, CameraGuid, *Template, ShotRange);
+			OutSections.Add(FocalSection);
+			FocalChannel = GetFocalLengthChannel(*FocalSection);
+		}
+
+		KeyShot(Take, Shot, ToTick, *TransformSection, FocalChannel);
+
+		OutSections.Add(AddCameraCutSection(CutTrack, CameraGuid, ShotRange));
+		return true;
+	}
+
+	UClass* FindCameraAnimationSequenceFactoryClass()
 	{
 		static const TCHAR* FactoryPath = TEXT("/Script/TemplateSequenceEditor.CameraAnimationSequenceFactoryNew");
 		UClass* FactoryClass = FindObject<UClass>(nullptr, FactoryPath);
@@ -224,7 +366,7 @@ FFrameNumber UFlowHMRCameraBakeLibrary::LocalFrameToTick(const UMovieScene& Movi
 
 ULevelSequence* UFlowHMRCameraBakeLibrary::BakeLevelSequence(UFlowHMRCameraTake* Take, UObject* Outer, FName Name, const FFlowHMRLevelSequenceBakeOptions& Options)
 {
-	using namespace FlowHMRBake;
+	using namespace FlowHMR::Bake;
 
 	if (!Take || Take->Shots.IsEmpty())
 	{
@@ -241,76 +383,31 @@ ULevelSequence* UFlowHMRCameraBakeLibrary::BakeLevelSequence(UFlowHMRCameraTake*
 	Sequence->Initialize();
 	UMovieScene* MovieScene = Sequence->GetMovieScene();
 	SetupMovieScene(*MovieScene, Take->GetNumFrames(), Take->Fps);
-
-	auto ToTick = [MovieScene, Take](int32 TakeFrame) { return LocalFrameToTick(*MovieScene, TakeFrame - Take->FrameStart); };
+	const FTakeFrameToTick ToTick{ *MovieScene, Take->FrameStart };
 
 	UMovieSceneCameraCutTrack* CutTrack = Cast<UMovieSceneCameraCutTrack>(MovieScene->AddCameraCutTrack(UMovieSceneCameraCutTrack::StaticClass()));
 	CutTrack->SetIsAutoManagingSections(false);
 
-	// The previous shot's camera sections, extended over following NoCamera shots when holding. Past its last key a
-	// section holds the last value, so extending them holds the camera's final transform and lens.
-	TArray<UMovieSceneSection*, TInlineAllocator<4>> PreviousSections;
+	// Sections of the last shot that had a camera. When holding, they are extended over the NoCamera shots after it.
+	FShotSections PreviousSections;
 
 	for (const FFlowHMRCameraShot& Shot : Take->Shots)
 	{
-		const TRange<FFrameNumber> ShotRange(ToTick(Shot.StartFrame), ToTick(Shot.EndFrame));
-
 		if (!Shot.HasCamera())
 		{
 			if (Options.bHoldPreviousCameraOverMissingShots)
 			{
-				for (UMovieSceneSection* Section : PreviousSections)
-				{
-					// SetEndFrame(FFrameNumber) would make an inclusive bound; keep section ends exclusive.
-					Section->SetEndFrame(TRangeBound<FFrameNumber>::Exclusive(ShotRange.GetUpperBoundValue()));
-				}
+				ExtendSections(PreviousSections, ToTick(Shot.EndFrame));
 			}
 			continue;
 		}
+
 		PreviousSections.Reset();
-
-		const FFlowHMRCameraKey& FirstKey = Shot.Keys[0];
-		const FString CameraName = FString::Printf(TEXT("Shot_%03d%s_Camera"), Shot.ShotId, *DuplicateShotSuffix(*Take, Shot));
-
-		ACineCameraActor* Template = nullptr;
-		const FGuid CameraGuid = AddSpawnableCineCamera(*Sequence, CameraName, Template);
-		if (!CameraGuid.IsValid() || !Template)
+		if (!BakeShotCamera(*Sequence, *CutTrack, *Take, Shot, ToTick, Options, PreviousSections))
 		{
-			UE_LOG(LogFlowHMRCameraBake, Error, TEXT("BakeLevelSequence: could not create a spawnable CineCamera."));
 			DiscardObject(Sequence);
 			return nullptr;
 		}
-
-		ConfigureCameraTemplate(*Template, *Take, FlowHMR::FxToFocalLength(FirstKey.Fx, Take->ImageSize.X, Take->SensorWidth), Options.bDisableFocus);
-
-		PreviousSections.Add(AddSpawnTrack(*MovieScene, CameraGuid, ShotRange));
-
-		UMovieScene3DTransformSection* TransformSection = AddTransformSection(*MovieScene, CameraGuid, ShotRange);
-		PreviousSections.Add(TransformSection);
-		FTransformKeyer TransformKeys(*TransformSection);
-		FMovieSceneFloatChannel* FocalChannel = nullptr;
-		if (Options.bBakeFocalLength)
-		{
-			UMovieSceneFloatSection* FocalSection = AddFocalLengthSection(*Sequence, CameraGuid, *Template, ShotRange);
-			PreviousSections.Add(FocalSection);
-			FocalChannel = FocalSection->GetChannelProxy().GetChannel<FMovieSceneFloatChannel>(0);
-		}
-
-		for (const FFlowHMRCameraKey& Key : Shot.Keys)
-		{
-			const FFrameNumber Tick = ToTick(Key.Frame);
-			TransformKeys.AddKey(Tick, Key.Location, Key.Rotation);
-			if (FocalChannel)
-			{
-				FocalChannel->AddLinearKey(Tick, FlowHMR::FxToFocalLength(Key.Fx, Take->ImageSize.X, Take->SensorWidth));
-			}
-		}
-
-		UMovieSceneCameraCutSection* Cut = NewObject<UMovieSceneCameraCutSection>(CutTrack, NAME_None, RF_Transactional);
-		Cut->SetRange(ShotRange);
-		Cut->SetCameraBindingID(UE::MovieScene::FRelativeObjectBindingID(CameraGuid));
-		CutTrack->AddSection(*Cut);
-		PreviousSections.Add(Cut);
 	}
 
 	CutTrack->SetIsAutoManagingSections(Options.bHoldPreviousCameraOverMissingShots);
@@ -320,7 +417,7 @@ ULevelSequence* UFlowHMRCameraBakeLibrary::BakeLevelSequence(UFlowHMRCameraTake*
 
 UCameraAnimationSequence* UFlowHMRCameraBakeLibrary::BakeCameraAnimationSequence(UFlowHMRCameraTake* Take, int32 ShotIndex, UObject* Outer, FName Name, bool bBakeFocalLength)
 {
-	using namespace FlowHMRBake;
+	using namespace FlowHMR::Bake;
 
 	if (!Take || !Take->Shots.IsValidIndex(ShotIndex) || !Take->Shots[ShotIndex].HasCamera())
 	{
@@ -342,8 +439,8 @@ UCameraAnimationSequence* UFlowHMRCameraBakeLibrary::BakeCameraAnimationSequence
 	}
 
 	UFactory* Factory = NewObject<UFactory>(GetTransientPackage(), FactoryClass);
-	UCameraAnimationSequence* Sequence = Cast<UCameraAnimationSequence>(Factory->FactoryCreateNew(
-		UCameraAnimationSequence::StaticClass(), Outer ? Outer : GetTransientPackage(), Name, RF_Public | RF_Standalone | RF_Transactional, nullptr, GWarn));
+	UCameraAnimationSequence* Sequence = Cast<UCameraAnimationSequence>(Factory->FactoryCreateNew(UCameraAnimationSequence::StaticClass(),
+		Outer ? Outer : GetTransientPackage(), Name, RF_Public | RF_Standalone | RF_Transactional, nullptr, GWarn));
 	UMovieScene* MovieScene = Sequence ? Sequence->GetMovieScene() : nullptr;
 	if (!MovieScene || MovieScene->GetSpawnableCount() == 0)
 	{
@@ -353,37 +450,28 @@ UCameraAnimationSequence* UFlowHMRCameraBakeLibrary::BakeCameraAnimationSequence
 	}
 
 	SetupMovieScene(*MovieScene, Shot.NumFrames(), Take->Fps);
-	auto ToTick = [MovieScene, &Shot](int32 TakeFrame) { return LocalFrameToTick(*MovieScene, TakeFrame - Shot.StartFrame); };
-	const TRange<FFrameNumber> Range(ToTick(Shot.StartFrame), ToTick(Shot.EndFrame));
+	const FTakeFrameToTick ToTick{ *MovieScene, Shot.StartFrame };
+	const TRange<FFrameNumber> Range = ToTick.ShotRange(Shot);
 
 	FMovieSceneSpawnable& Spawnable = MovieScene->GetSpawnable(0);
 	const FGuid CameraGuid = Spawnable.GetGuid();
 	ACineCameraActor* Template = Cast<ACineCameraActor>(Spawnable.GetObjectTemplate());
 
-	const FFlowHMRCameraKey& First = Shot.Keys[0];
+	const FFlowHMRCameraKey& FirstKey = Shot.Keys[0];
 	if (Template)
 	{
-		ConfigureCameraTemplate(*Template, *Take, FlowHMR::FxToFocalLength(First.Fx, Take->ImageSize.X, Take->SensorWidth), true);
+		ConfigureCameraTemplate(*Template, *Take, KeyFocalLength(*Take, FirstKey), /*bDisableFocus*/ true);
 	}
 
-	FTransformKeyer TransformKeys(*AddTransformSection(*MovieScene, CameraGuid, Range));
+	UMovieScene3DTransformSection* TransformSection = AddTransformSection(*MovieScene, CameraGuid, Range);
 	FMovieSceneFloatChannel* FocalChannel = nullptr;
 	if (bBakeFocalLength && Template)
 	{
-		FocalChannel = AddFocalLengthSection(*Sequence, CameraGuid, *Template, Range)->GetChannelProxy().GetChannel<FMovieSceneFloatChannel>(0);
+		FocalChannel = GetFocalLengthChannel(*AddFocalLengthSection(*Sequence, CameraGuid, *Template, Range));
 	}
 
 	// Motion relative to the first recovered key, expressed in that key's camera space.
-	const FTransform FirstTransform = First.GetTransform();
-	for (const FFlowHMRCameraKey& Key : Shot.Keys)
-	{
-		const FTransform Relative = Key.GetTransform().GetRelativeTransform(FirstTransform);
-		TransformKeys.AddKey(ToTick(Key.Frame), Relative.GetLocation(), Relative.GetRotation());
-		if (FocalChannel)
-		{
-			FocalChannel->AddLinearKey(ToTick(Key.Frame), FlowHMR::FxToFocalLength(Key.Fx, Take->ImageSize.X, Take->SensorWidth));
-		}
-	}
+	KeyShot(*Take, Shot, ToTick, *TransformSection, FocalChannel, FirstKey.GetTransform());
 
 	Sequence->MarkPackageDirty();
 	return Sequence;
@@ -402,9 +490,8 @@ bool UFlowHMRCameraBakeLibrary::MoveToAssetPackage(UObject* NewAsset, const FStr
 	UObject* Existing = StaticFindObject(UObject::StaticClass(), Package, *AssetName);
 	if (Existing && Existing->GetClass() != NewAsset->GetClass())
 	{
-		UE_LOG(LogFlowHMRCameraBake, Error, TEXT("%s already exists and is not a %s (it is a %s); leaving it alone."),
-			*Existing->GetPathName(), *NewAsset->GetClass()->GetName(), *Existing->GetClass()->GetName());
-		FlowHMRBake::DiscardObject(NewAsset);
+		UE_LOG(LogFlowHMRCameraBake, Error, TEXT("%s already exists and is not a %s (it is a %s); leaving it alone."), *Existing->GetPathName(), *NewAsset->GetClass()->GetName(), *Existing->GetClass()->GetName());
+		FlowHMR::Bake::DiscardObject(NewAsset);
 		return false;
 	}
 
@@ -437,7 +524,7 @@ bool UFlowHMRCameraBakeLibrary::MoveToAssetPackage(UObject* NewAsset, const FStr
 		{
 			GEditor->ResetTransaction(NSLOCTEXT("FlowHMRCamera", "ReplaceBakedAsset", "Replace baked FlowHMR asset"));
 		}
-		FlowHMRBake::DiscardObject(Existing);
+		FlowHMR::Bake::DiscardObject(Existing);
 	}
 	FAssetRegistryModule::AssetCreated(NewAsset);
 	Package->MarkPackageDirty();
@@ -462,12 +549,12 @@ TArray<UCameraAnimationSequence*> UFlowHMRCameraBakeLibrary::BakeCameraAnimation
 	for (int32 ShotIndex = 0; ShotIndex < Take->Shots.Num(); ++ShotIndex)
 	{
 		const FFlowHMRCameraShot& Shot = Take->Shots[ShotIndex];
-		if (Shot.Kind != EFlowHMRShotKind::Moving && Shot.Kind != EFlowHMRShotKind::Zoom)
+		if (!FlowHMR::Bake::ShouldBakeCameraAnimation(Shot))
 		{
 			continue;
 		}
 
-		const FString AssetName = FString::Printf(TEXT("%s_Shot%03d%s"), *AssetPrefix, Shot.ShotId, *FlowHMRBake::DuplicateShotSuffix(*Take, Shot));
+		const FString AssetName = FString::Printf(TEXT("%s_Shot%03d%s"), *AssetPrefix, Shot.ShotId, *FlowHMR::Bake::DuplicateShotSuffix(*Take, Shot));
 		UCameraAnimationSequence* Sequence = BakeCameraAnimationSequence(Take, ShotIndex, GetTransientPackage(), NAME_None, bBakeFocalLength);
 		if (MoveToAssetPackage(Sequence, PackagePath, AssetName))
 		{

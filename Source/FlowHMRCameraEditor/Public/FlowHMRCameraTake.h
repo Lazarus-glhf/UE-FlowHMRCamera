@@ -118,7 +118,10 @@ public:
 
 	/** Recovered keys of a shot (empty for an invalid index or a NoCamera shot). */
 	UFUNCTION(BlueprintPure, Category = "FlowHMR|Camera")
-	TArray<FFlowHMRCameraKey> GetShotKeys(int32 ShotIndex) const { return Shots.IsValidIndex(ShotIndex) ? Shots[ShotIndex].Keys : TArray<FFlowHMRCameraKey>(); }
+	TArray<FFlowHMRCameraKey> GetShotKeys(int32 ShotIndex) const
+	{
+		return Shots.IsValidIndex(ShotIndex) ? Shots[ShotIndex].Keys : TArray<FFlowHMRCameraKey>();
+	}
 
 	/** Camera transform of a key (cm, X forward / Y right / Z up). */
 	UFUNCTION(BlueprintPure, Category = "FlowHMR|Camera")

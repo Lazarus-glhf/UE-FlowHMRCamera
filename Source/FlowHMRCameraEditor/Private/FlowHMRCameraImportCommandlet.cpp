@@ -1,5 +1,6 @@
 #include "FlowHMRCameraImportCommandlet.h"
 #include "FlowHMRCameraBakeLibrary.h"
+#include "FlowHMRCameraBakeUtils.h"
 #include "FlowHMRCameraImporter.h"
 #include "FlowHMRCameraTake.h"
 #include "Algo/Count.h"
@@ -15,8 +16,55 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogFlowHMRCameraCommandlet, Log, All);
 
-namespace
+namespace FlowHMR::ImportCommandlet
 {
+	/** Asset name prefixes: <Prefix><Name>. */
+	const TCHAR* const TakeAssetPrefix = TEXT("CT_");
+	const TCHAR* const LevelSequenceAssetPrefix = TEXT("LS_");
+	const TCHAR* const CameraAnimAssetPrefix = TEXT("CAS_");
+
+	/** Command line of the FlowHMRCameraImport commandlet (see UFlowHMRCameraImportCommandlet). */
+	struct FImportCommandletArgs
+	{
+		/** Full path of the camera.json. */
+		FString JsonPath;
+		/** Package path the assets are created in. */
+		FString Dest = TEXT("/Game/FlowHMR");
+		/** Base asset name; defaults to the name of the directory holding the camera.json. */
+		FString Name;
+		int32 FrameStart = 0;
+		int32 FrameEnd = -1;
+		bool bBakeLevelSequence = true;
+		bool bBakeCameraAnims = true;
+		bool bCameraAnimFocalLength = false;
+	};
+
+	bool ParseCommandletArgs(const FString& Params, FImportCommandletArgs& OutArgs)
+	{
+		if (!FParse::Value(*Params, TEXT("Json="), OutArgs.JsonPath, /*bShouldStopOnSeparator*/ false))
+		{
+			UE_LOG(LogFlowHMRCameraCommandlet, Error, TEXT("Missing -Json=<path to camera.json>."));
+			return false;
+		}
+		if (FPaths::IsRelative(OutArgs.JsonPath))
+		{
+			OutArgs.JsonPath = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir(), OutArgs.JsonPath);
+		}
+
+		FParse::Value(*Params, TEXT("Dest="), OutArgs.Dest, /*bShouldStopOnSeparator*/ false);
+		if (!FParse::Value(*Params, TEXT("Name="), OutArgs.Name, /*bShouldStopOnSeparator*/ false))
+		{
+			OutArgs.Name = FPaths::GetBaseFilename(FPaths::GetPath(OutArgs.JsonPath));
+		}
+
+		FParse::Value(*Params, TEXT("FrameStart="), OutArgs.FrameStart);
+		FParse::Value(*Params, TEXT("FrameEnd="), OutArgs.FrameEnd);
+		OutArgs.bBakeLevelSequence = !FParse::Param(*Params, TEXT("NoLevelSequence"));
+		OutArgs.bBakeCameraAnims = !FParse::Param(*Params, TEXT("NoCameraAnims"));
+		OutArgs.bCameraAnimFocalLength = FParse::Param(*Params, TEXT("CameraAnimFocal"));
+		return true;
+	}
+
 	bool SaveAsset(UObject* Asset)
 	{
 		UPackage* Package = Asset->GetPackage();
@@ -28,6 +76,94 @@ namespace
 		const bool bSaved = UPackage::SavePackage(Package, Asset, *Filename, Args);
 		UE_LOG(LogFlowHMRCameraCommandlet, Display, TEXT("%s %s"), bSaved ? TEXT("Saved") : TEXT("FAILED to save"), *Filename);
 		return bSaved;
+	}
+
+	/** The take asset at PackagePath/AssetName, loaded if it is not in memory yet; null if there is none. */
+	UFlowHMRCameraTake* FindExistingTake(const FString& PackagePath, const FString& AssetName)
+	{
+		const FString ObjectPath = FString::Printf(TEXT("%s/%s.%s"), *PackagePath, *AssetName, *AssetName);
+		if (UFlowHMRCameraTake* Take = FindObject<UFlowHMRCameraTake>(nullptr, *ObjectPath))
+		{
+			return Take;
+		}
+		return FPackageName::DoesPackageExist(PackagePath / AssetName) ? LoadObject<UFlowHMRCameraTake>(nullptr, *ObjectPath) : nullptr;
+	}
+
+	/**
+	 * Imports the camera.json into <Dest>/CT_<Name>; null on failure. The file is parsed first, so a bad file leaves an
+	 * existing take untouched. Re-running into an existing take keeps the settings edited on it (sensor width,
+	 * classification thresholds), as a re-import does. The frame range always comes from the command line.
+	 */
+	UFlowHMRCameraTake* ImportTake(const FImportCommandletArgs& Args)
+	{
+		const FString TakeName = TakeAssetPrefix + Args.Name;
+		const UFlowHMRCameraTake* ExistingTake = FindExistingTake(Args.Dest, TakeName);
+
+		FFlowHMRCameraImportOptions Options = ExistingTake ? ExistingTake->ImportOptions : FFlowHMRCameraImportOptions();
+		Options.FrameStart = Args.FrameStart;
+		Options.FrameEnd = Args.FrameEnd;
+
+		FFlowHMRParsedCamera Parsed;
+		FString Error;
+		if (!ParseCameraJsonFile(Args.JsonPath, Options, Parsed, Error))
+		{
+			UE_LOG(LogFlowHMRCameraCommandlet, Error, TEXT("Import failed: %s"), *Error);
+			return nullptr;
+		}
+
+		UFlowHMRCameraTake* Take = NewObject<UFlowHMRCameraTake>(GetTransientPackage(), NAME_None,
+			RF_Public | RF_Standalone | RF_Transactional);
+		if (ExistingTake)
+		{
+			Take->SensorWidth = ExistingTake->SensorWidth;
+		}
+		ApplyParsedCamera(Parsed, *Take);
+		return UFlowHMRCameraBakeLibrary::MoveToAssetPackage(Take, Args.Dest, TakeName) ? Take : nullptr;
+	}
+
+	void LogImportedTake(const UFlowHMRCameraTake& Take)
+	{
+		const FString Degraded = Take.bQualityDegraded ? FString::Printf(TEXT(", degraded: %s"), *Take.QualityReason) : FString();
+		UE_LOG(LogFlowHMRCameraCommandlet, Display,
+			TEXT("Imported job '%s' frames [%d, %d) -> %d shots (source frame offset %d, quality %s%s)."),
+			*Take.JobId, Take.FrameStart, Take.FrameEnd, Take.Shots.Num(), Take.SourceTrackStart, *Take.QualityStatus, *Degraded);
+
+		for (const FFlowHMRCameraShot& Shot : Take.Shots)
+		{
+			UE_LOG(LogFlowHMRCameraCommandlet, Display, TEXT("  shot %3d  frames [%4d, %4d)  keys %4d  %s"),
+				Shot.ShotId, Shot.StartFrame, Shot.EndFrame, Shot.Keys.Num(),
+				*StaticEnum<EFlowHMRShotKind>()->GetNameStringByValue(static_cast<int64>(Shot.Kind)));
+		}
+	}
+
+	/** Bakes and saves <Dest>/LS_<Name>. */
+	bool BakeAndSaveLevelSequence(UFlowHMRCameraTake& Take, const FImportCommandletArgs& Args)
+	{
+		ULevelSequence* Sequence = UFlowHMRCameraBakeLibrary::BakeLevelSequenceAsset(&Take, Args.Dest,
+			LevelSequenceAssetPrefix + Args.Name, FFlowHMRLevelSequenceBakeOptions());
+		return Sequence && SaveAsset(Sequence);
+	}
+
+	/** Bakes and saves <Dest>/CAS_<Name>_Shot<id>. Fails if any camera animation is not baked or saved. */
+	bool BakeAndSaveCameraAnims(UFlowHMRCameraTake& Take, const FImportCommandletArgs& Args)
+	{
+		const TArray<UCameraAnimationSequence*> CameraAnims = UFlowHMRCameraBakeLibrary::BakeCameraAnimationSequenceAssets(&Take,
+			Args.Dest, CameraAnimAssetPrefix + Args.Name, Args.bCameraAnimFocalLength);
+
+		bool bAllSaved = true;
+		for (UCameraAnimationSequence* CameraAnim : CameraAnims)
+		{
+			bAllSaved &= SaveAsset(CameraAnim);
+		}
+
+		// The library skips (and logs) shots it could not bake; a missing camera animation fails the run.
+		const int32 Expected = Algo::CountIf(Take.Shots, &Bake::ShouldBakeCameraAnimation);
+		if (CameraAnims.Num() != Expected)
+		{
+			UE_LOG(LogFlowHMRCameraCommandlet, Error, TEXT("Baked %d of %d camera animations."), CameraAnims.Num(), Expected);
+			return false;
+		}
+		return bAllSaved;
 	}
 }
 
@@ -41,105 +177,30 @@ UFlowHMRCameraImportCommandlet::UFlowHMRCameraImportCommandlet()
 
 int32 UFlowHMRCameraImportCommandlet::Main(const FString& Params)
 {
-	FString JsonPath;
-	if (!FParse::Value(*Params, TEXT("Json="), JsonPath, /*bShouldStopOnSeparator*/ false))
-	{
-		UE_LOG(LogFlowHMRCameraCommandlet, Error, TEXT("Missing -Json=<path to camera.json>."));
-		return 1;
-	}
-	if (FPaths::IsRelative(JsonPath))
-	{
-		JsonPath = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir(), JsonPath);
-	}
+	using namespace FlowHMR::ImportCommandlet;
 
-	FString Dest = TEXT("/Game/FlowHMR");
-	FParse::Value(*Params, TEXT("Dest="), Dest, false);
-
-	FString Name;
-	if (!FParse::Value(*Params, TEXT("Name="), Name, false))
-	{
-		Name = FPaths::GetBaseFilename(FPaths::GetPath(JsonPath));
-	}
-
-	// Re-running into an existing take keeps the settings edited on it (sensor width, classification thresholds), as a
-	// re-import does. The frame range always comes from the command line.
-	const FString TakeName = TEXT("CT_") + Name;
-	const FString TakeObjectPath = FString::Printf(TEXT("%s/%s.%s"), *Dest, *TakeName, *TakeName);
-	UFlowHMRCameraTake* ExistingTake = FindObject<UFlowHMRCameraTake>(nullptr, *TakeObjectPath);
-	if (!ExistingTake && FPackageName::DoesPackageExist(Dest / TakeName))
-	{
-		ExistingTake = LoadObject<UFlowHMRCameraTake>(nullptr, *TakeObjectPath);
-	}
-
-	FFlowHMRCameraImportOptions Options = ExistingTake ? ExistingTake->ImportOptions : FFlowHMRCameraImportOptions();
-	Options.FrameStart = 0;
-	Options.FrameEnd = -1;
-	FParse::Value(*Params, TEXT("FrameStart="), Options.FrameStart);
-	FParse::Value(*Params, TEXT("FrameEnd="), Options.FrameEnd);
-
-	// Take. Parse first so a bad file leaves any existing take untouched.
-	FFlowHMRParsedCamera Parsed;
-	FString Error;
-	if (!FlowHMR::ParseCameraJsonFile(JsonPath, Options, Parsed, Error))
-	{
-		UE_LOG(LogFlowHMRCameraCommandlet, Error, TEXT("Import failed: %s"), *Error);
-		return 1;
-	}
-
-	UFlowHMRCameraTake* Take = NewObject<UFlowHMRCameraTake>(GetTransientPackage(), NAME_None, RF_Public | RF_Standalone | RF_Transactional);
-	if (ExistingTake)
-	{
-		Take->SensorWidth = ExistingTake->SensorWidth;
-	}
-	FlowHMR::ApplyParsedCamera(Parsed, *Take);
-	if (!UFlowHMRCameraBakeLibrary::MoveToAssetPackage(Take, Dest, TakeName))
+	FImportCommandletArgs Args;
+	if (!ParseCommandletArgs(Params, Args))
 	{
 		return 1;
 	}
 
-	UE_LOG(LogFlowHMRCameraCommandlet, Display, TEXT("Imported job '%s' frames [%d, %d) -> %d shots (source frame offset %d, quality %s%s)."),
-		*Take->JobId, Take->FrameStart, Take->FrameEnd, Take->Shots.Num(), Take->SourceTrackStart, *Take->QualityStatus,
-		Take->bQualityDegraded ? *FString::Printf(TEXT(", degraded: %s"), *Take->QualityReason) : TEXT(""));
-	for (const FFlowHMRCameraShot& Shot : Take->Shots)
+	UFlowHMRCameraTake* Take = ImportTake(Args);
+	if (!Take)
 	{
-		UE_LOG(LogFlowHMRCameraCommandlet, Display, TEXT("  shot %3d  frames [%4d, %4d)  keys %4d  %s"), Shot.ShotId, Shot.StartFrame, Shot.EndFrame,
-			Shot.Keys.Num(), *StaticEnum<EFlowHMRShotKind>()->GetNameStringByValue((int64)Shot.Kind));
+		return 1;
 	}
+	LogImportedTake(*Take);
 
-	bool bAllSaved = SaveAsset(Take);
-
-	if (!FParse::Param(*Params, TEXT("NoLevelSequence")))
+	// Every step runs even after an earlier one failed; any failure makes the run return 1.
+	bool bSucceeded = SaveAsset(Take);
+	if (Args.bBakeLevelSequence)
 	{
-		if (ULevelSequence* Sequence = UFlowHMRCameraBakeLibrary::BakeLevelSequenceAsset(Take, Dest, TEXT("LS_") + Name, FFlowHMRLevelSequenceBakeOptions()))
-		{
-			bAllSaved &= SaveAsset(Sequence);
-		}
-		else
-		{
-			bAllSaved = false;
-		}
+		bSucceeded &= BakeAndSaveLevelSequence(*Take, Args);
 	}
-
-	if (!FParse::Param(*Params, TEXT("NoCameraAnims")))
+	if (Args.bBakeCameraAnims)
 	{
-		const bool bFocal = FParse::Param(*Params, TEXT("CameraAnimFocal"));
-		const TArray<UCameraAnimationSequence*> CameraAnims = UFlowHMRCameraBakeLibrary::BakeCameraAnimationSequenceAssets(Take, Dest, TEXT("CAS_") + Name, bFocal);
-		for (UCameraAnimationSequence* CameraAnim : CameraAnims)
-		{
-			bAllSaved &= SaveAsset(CameraAnim);
-		}
-
-		// The library skips (and logs) shots it could not bake; a missing camera animation fails the run.
-		const int32 Expected = Algo::CountIf(Take->Shots, [](const FFlowHMRCameraShot& Shot)
-		{
-			return Shot.Kind == EFlowHMRShotKind::Moving || Shot.Kind == EFlowHMRShotKind::Zoom;
-		});
-		if (CameraAnims.Num() != Expected)
-		{
-			UE_LOG(LogFlowHMRCameraCommandlet, Error, TEXT("Baked %d of %d camera animations."), CameraAnims.Num(), Expected);
-			bAllSaved = false;
-		}
+		bSucceeded &= BakeAndSaveCameraAnims(*Take, Args);
 	}
-
-	return bAllSaved ? 0 : 1;
+	return bSucceeded ? 0 : 1;
 }
