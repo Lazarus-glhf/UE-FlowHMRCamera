@@ -391,7 +391,8 @@ ULevelSequence* UFlowHMRCameraBakeLibrary::BakeLevelSequence(UFlowHMRCameraTake*
 	// Sections of the last shot that had a camera. When holding, they are extended over the NoCamera shots after it.
 	FShotSections PreviousSections;
 
-	for (const FFlowHMRCameraShot& Shot : Take->Shots)
+	Take->RefreshProcessedShots();
+	for (const FFlowHMRCameraShot& Shot : Take->GetShots(EFlowHMRCameraData::Processed))
 	{
 		if (!Shot.HasCamera())
 		{
@@ -419,6 +420,10 @@ UCameraAnimationSequence* UFlowHMRCameraBakeLibrary::BakeCameraAnimationSequence
 {
 	using namespace FlowHMR::Bake;
 
+	if (Take)
+	{
+		Take->RefreshProcessedShots();
+	}
 	if (!Take || !Take->Shots.IsValidIndex(ShotIndex) || !Take->Shots[ShotIndex].HasCamera())
 	{
 		UE_LOG(LogFlowHMRCameraBake, Error, TEXT("BakeCameraAnimationSequence: shot %d has no camera."), ShotIndex);
@@ -429,7 +434,7 @@ UCameraAnimationSequence* UFlowHMRCameraBakeLibrary::BakeCameraAnimationSequence
 		UE_LOG(LogFlowHMRCameraBake, Error, TEXT("BakeCameraAnimationSequence: the take has no valid fps (%f)."), Take->Fps);
 		return nullptr;
 	}
-	const FFlowHMRCameraShot& Shot = Take->Shots[ShotIndex];
+	const FFlowHMRCameraShot& Shot = Take->GetShots(EFlowHMRCameraData::Processed)[ShotIndex];
 
 	UClass* FactoryClass = FindCameraAnimationSequenceFactoryClass();
 	if (!FactoryClass)
@@ -546,9 +551,12 @@ TArray<UCameraAnimationSequence*> UFlowHMRCameraBakeLibrary::BakeCameraAnimation
 		return Result;
 	}
 
-	for (int32 ShotIndex = 0; ShotIndex < Take->Shots.Num(); ++ShotIndex)
+	// A copy: each bake refreshes the take's processed shots.
+	Take->RefreshProcessedShots();
+	const TArray<FFlowHMRCameraShot> Shots = Take->GetShots(EFlowHMRCameraData::Processed);
+	for (int32 ShotIndex = 0; ShotIndex < Shots.Num(); ++ShotIndex)
 	{
-		const FFlowHMRCameraShot& Shot = Take->Shots[ShotIndex];
+		const FFlowHMRCameraShot& Shot = Shots[ShotIndex];
 		if (!FlowHMR::Bake::ShouldBakeCameraAnimation(Shot))
 		{
 			continue;

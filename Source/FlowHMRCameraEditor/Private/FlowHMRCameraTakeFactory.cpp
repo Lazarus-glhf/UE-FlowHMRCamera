@@ -1,4 +1,5 @@
 #include "FlowHMRCameraTakeFactory.h"
+#include "FlowHMRCameraEdits.h"
 #include "FlowHMRCameraImporter.h"
 #include "FlowHMRCameraNaming.h"
 #include "FlowHMRCameraTake.h"
@@ -100,7 +101,8 @@ UObject* UFlowHMRCameraTakeFactory::FactoryCreateFile(UClass* InClass, UObject* 
 	UImportSubsystem* ImportSubsystem = GEditor->GetEditorSubsystem<UImportSubsystem>();
 	ImportSubsystem->BroadcastAssetPreImport(this, InClass, Package, FName(*AssetName), TEXT("json"));
 
-	if (UObject* Existing = StaticFindObject(UObject::StaticClass(), Package, *AssetName); Existing && !Existing->IsA(InClass))
+	UObject* Existing = StaticFindObject(UObject::StaticClass(), Package, *AssetName);
+	if (Existing && !Existing->IsA(InClass))
 	{
 		// NewObject cannot replace an object of another class. An automated import gets here: AssetTools only offers to
 		// delete such an asset when it can ask the user. So does an asset created after the import window closed.
@@ -110,7 +112,15 @@ UObject* UFlowHMRCameraTakeFactory::FactoryCreateFile(UClass* InClass, UObject* 
 		return nullptr;
 	}
 
+	// NewObject replaces an existing take in place. Keep its edits, as a re-import does: copy them out of it first.
+	TArray<UFlowHMRCameraEdit*> KeptEdits;
+	if (const UFlowHMRCameraTake* ExistingTake = Cast<UFlowHMRCameraTake>(Existing))
+	{
+		KeptEdits = ExistingTake->DuplicateEdits(GetTransientPackage());
+	}
+
 	UFlowHMRCameraTake* Take = NewObject<UFlowHMRCameraTake>(Package, InClass, FName(*AssetName), Flags | RF_Transactional);
+	Take->SetEdits(KeptEdits);
 	FlowHMR::ApplyParsedCamera(Parsed, *Take);
 	TakesCreatedThisImport.Add(Take->GetPackage()->GetFName());
 

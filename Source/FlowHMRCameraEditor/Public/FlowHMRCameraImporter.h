@@ -48,7 +48,7 @@ namespace FlowHMR
 
 	/**
 	 * Replaces a take's shots and metadata with a parsed camera. When the camera came from a file, also sets the job id
-	 * and records the source file for re-import.
+	 * and records the source file for re-import. The take's edits are kept and applied to the new shots.
 	 */
 	FLOWHMRCAMERAEDITOR_API void ApplyParsedCamera(const FFlowHMRParsedCamera& Parsed, UFlowHMRCameraTake& Take);
 
@@ -59,6 +59,9 @@ namespace FlowHMR
 	/** ParseCameraJsonFile + ApplyParsedCamera. On failure the take is left unchanged. */
 	FLOWHMRCAMERAEDITOR_API bool ImportCameraJsonFile(const FString& Filename, const FFlowHMRCameraImportOptions& Options,
 		UFlowHMRCameraTake& Take, FString& OutError);
+
+	/** Sets a shot's Kind from its keys and the classification thresholds in Options. */
+	FLOWHMRCAMERAEDITOR_API void ClassifyShot(FFlowHMRCameraShot& Shot, const FFlowHMRCameraImportOptions& Options);
 
 	/** True when the text looks like a FlowHMR camera.json. */
 	FLOWHMRCAMERAEDITOR_API bool IsCameraJson(const FString& JsonText);

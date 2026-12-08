@@ -17,6 +17,30 @@ enum class EFlowHMRShotKind : uint8
 	Zoom,
 };
 
+/** Which camera data an edit changes. Used as a bitmask. */
+UENUM(BlueprintType, meta = (Bitflags, UseEnumValuesAsMaskValuesInEditor = "true"))
+enum class EFlowHMRCameraChannels : uint8
+{
+	None = 0 UMETA(Hidden),
+	/** Camera position. */
+	Location = 1 << 0,
+	/** Camera orientation. */
+	Rotation = 1 << 1,
+	/** Field of view: the pixel focal lengths Fx and Fy. */
+	Lens = 1 << 2 UMETA(DisplayName = "FOV"),
+};
+ENUM_CLASS_FLAGS(EFlowHMRCameraChannels)
+
+/** Which version of a take's camera data to read. */
+UENUM(BlueprintType)
+enum class EFlowHMRCameraData : uint8
+{
+	/** The imported data with the take's edits applied. Bakes use this. */
+	Processed,
+	/** The data as imported from camera.json. */
+	Original,
+};
+
 /** One recovered camera frame, already converted to Unreal conventions. */
 USTRUCT(BlueprintType)
 struct FLOWHMRCAMERAEDITOR_API FFlowHMRCameraKey

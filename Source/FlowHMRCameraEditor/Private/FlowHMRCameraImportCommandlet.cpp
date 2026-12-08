@@ -95,7 +95,7 @@ namespace FlowHMR::ImportCommandlet
 	/**
 	 * Imports the camera.json into <Dest>/CT_<Name>; null on failure. The file is parsed first, so a bad file leaves an
 	 * existing take untouched. Re-running into an existing take keeps the settings edited on it (sensor width,
-	 * classification thresholds), as a re-import does. The frame range always comes from the command line.
+	 * classification thresholds, edits), as a re-import does. The frame range always comes from the command line.
 	 */
 	UFlowHMRCameraTake* ImportTake(const FImportCommandletArgs& Args)
 	{
@@ -119,6 +119,7 @@ namespace FlowHMR::ImportCommandlet
 		if (ExistingTake)
 		{
 			Take->SensorWidth = ExistingTake->SensorWidth;
+			Take->SetEdits(ExistingTake->DuplicateEdits(Take));
 		}
 		ApplyParsedCamera(Parsed, *Take);
 		return UFlowHMRCameraBakeLibrary::MoveToAssetPackage(Take, Args.Dest, TakeName) ? Take : nullptr;
@@ -128,10 +129,12 @@ namespace FlowHMR::ImportCommandlet
 	{
 		const FString Degraded = Take.bQualityDegraded ? FString::Printf(TEXT(", degraded: %s"), *Take.QualityReason) : FString();
 		UE_LOG(LogFlowHMRCameraCommandlet, Display,
-			TEXT("Imported job '%s' frames [%d, %d) -> %d shots (source frame offset %d, quality %s%s)."),
-			*Take.JobId, Take.FrameStart, Take.FrameEnd, Take.Shots.Num(), Take.SourceTrackStart, *Take.QualityStatus, *Degraded);
+			TEXT("Imported job '%s' frames [%d, %d) -> %d shots (source frame offset %d, quality %s%s, %d edits)."),
+			*Take.JobId, Take.FrameStart, Take.FrameEnd, Take.Shots.Num(), Take.SourceTrackStart, *Take.QualityStatus, *Degraded,
+			Take.Edits.Num());
 
-		for (const FFlowHMRCameraShot& Shot : Take.Shots)
+		// What the bakes use: the processed data (same shots and keys as imported; Kind classified from the processed data).
+		for (const FFlowHMRCameraShot& Shot : Take.GetShots(EFlowHMRCameraData::Processed))
 		{
 			UE_LOG(LogFlowHMRCameraCommandlet, Display, TEXT("  shot %3d  frames [%4d, %4d)  keys %4d  %s"),
 				Shot.ShotId, Shot.StartFrame, Shot.EndFrame, Shot.Keys.Num(),
@@ -160,7 +163,7 @@ namespace FlowHMR::ImportCommandlet
 		}
 
 		// The library skips (and logs) shots it could not bake; a missing camera animation fails the run.
-		const int32 Expected = Algo::CountIf(Take.Shots, &Bake::ShouldBakeCameraAnimation);
+		const int32 Expected = Algo::CountIf(Take.GetShots(EFlowHMRCameraData::Processed), &Bake::ShouldBakeCameraAnimation);
 		if (CameraAnims.Num() != Expected)
 		{
 			UE_LOG(LogFlowHMRCameraCommandlet, Error, TEXT("Baked %d of %d camera animations."), CameraAnims.Num(), Expected);

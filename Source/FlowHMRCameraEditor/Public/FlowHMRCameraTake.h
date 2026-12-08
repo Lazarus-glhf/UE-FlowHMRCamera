@@ -6,6 +6,7 @@
 #include "FlowHMRCameraTake.generated.h"
 
 class UAssetImportData;
+class UFlowHMRCameraEdit;
 
 /**
  * A camera recovered by FlowHMR from a video, split into shots.
@@ -13,6 +14,9 @@ class UAssetImportData;
  * Editor-only source of truth for FlowHMR camera data. It is never cooked: Level Sequences and Camera Animation
  * Sequences baked from it only reference engine classes. A project that wants its own runtime format reads this
  * asset from editor code (C++, Editor Utility Blueprints or Python) and writes its own runtime asset.
+ *
+ * Processing is non-destructive: Shots always hold the data as imported, and the Edits list derives the processed
+ * data from them, which bakes and sampling use by default (see EFlowHMRCameraData).
  */
 UCLASS(BlueprintType)
 class FLOWHMRCAMERAEDITOR_API UFlowHMRCameraTake : public UDataAsset
@@ -70,9 +74,22 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Take")
 	int32 FrameEnd = 0;
 
-	/** Shots in frame order. Shots cut by the import range are clipped to it. */
+	/**
+	 * Shots in frame order, as imported. Shots cut by the import range are clipped to it. Only import changes them; the
+	 * processed data is derived from them by Edits (GetShots).
+	 */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Take")
 	TArray<FFlowHMRCameraShot> Shots;
+
+	// ---- Processing -------------------------------------------------------------------------
+
+	/**
+	 * Non-destructive edits, applied in order to the imported shots; a later edit overrides an earlier one. Disable or
+	 * remove an edit to drop it. Kept on re-import.
+	 */
+	UPROPERTY(EditAnywhere, Instanced, Category = "Processing")
+	TArray<TObjectPtr<UFlowHMRCameraEdit>> Edits;
+
 
 	// ---- Settings ---------------------------------------------------------------------------
 
@@ -106,11 +123,14 @@ public:
 
 	/** Samples at a (fractional) track-relative frame. Never interpolates across a cut. */
 	UFUNCTION(BlueprintPure, Category = "FlowHMR|Camera")
-	FFlowHMRCameraSample SampleAtFrame(float Frame) const;
+	FFlowHMRCameraSample SampleAtFrame(float Frame, EFlowHMRCameraData Data = EFlowHMRCameraData::Processed) const;
 
 	/** Samples at a time in seconds measured from FrameStart. */
 	UFUNCTION(BlueprintPure, Category = "FlowHMR|Camera")
-	FFlowHMRCameraSample SampleAtTime(float Seconds) const { return SampleAtFrame(FrameStart + Seconds * Fps); }
+	FFlowHMRCameraSample SampleAtTime(float Seconds, EFlowHMRCameraData Data = EFlowHMRCameraData::Processed) const
+	{
+		return SampleAtFrame(FrameStart + Seconds * Fps, Data);
+	}
 
 	/** Number of shots in the imported range. */
 	UFUNCTION(BlueprintPure, Category = "FlowHMR|Camera")
@@ -118,10 +138,30 @@ public:
 
 	/** Recovered keys of a shot (empty for an invalid index or a NoCamera shot). */
 	UFUNCTION(BlueprintPure, Category = "FlowHMR|Camera")
-	TArray<FFlowHMRCameraKey> GetShotKeys(int32 ShotIndex) const
+	TArray<FFlowHMRCameraKey> GetShotKeys(int32 ShotIndex, EFlowHMRCameraData Data = EFlowHMRCameraData::Processed) const
 	{
-		return Shots.IsValidIndex(ShotIndex) ? Shots[ShotIndex].Keys : TArray<FFlowHMRCameraKey>();
+		const TArray<FFlowHMRCameraShot>& DataShots = GetShots(Data);
+		return DataShots.IsValidIndex(ShotIndex) ? DataShots[ShotIndex].Keys : TArray<FFlowHMRCameraKey>();
 	}
+
+	/**
+	 * The imported shots, or the processed ones. Both have the same layout (shots, and keys within each shot), so shot and
+	 * key indices are interchangeable; processed shots are classified again from their own data.
+	 */
+	const TArray<FFlowHMRCameraShot>& GetShots(EFlowHMRCameraData Data) const;
+
+	/**
+	 * Recomputes the processed shots from Shots and Edits. Runs by itself on load, import, undo and when
+	 * the take or an edit is changed in the editor; call it after changing Edits from code.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "FlowHMR|Camera")
+	void RefreshProcessedShots();
+
+	/** Copies of this take's edits, created in NewOuter. */
+	TArray<UFlowHMRCameraEdit*> DuplicateEdits(UObject* NewOuter) const;
+
+	/** Replaces this take's edits with NewEdits, moving each into this take, and refreshes the processed shots. */
+	void SetEdits(const TArray<UFlowHMRCameraEdit*>& NewEdits);
 
 	/** Camera transform of a key (cm, X forward / Y right / Z up). */
 	UFUNCTION(BlueprintPure, Category = "FlowHMR|Camera")
@@ -138,7 +178,21 @@ public:
 	/** Never cooked; references to it from cooked content are reported by the cooker. */
 	virtual bool IsEditorOnly() const override { return true; }
 	virtual void PostInitProperties() override;
+	virtual void PostLoad() override;
+	virtual void PostDuplicate(bool bDuplicateForPIE) override;
+#if WITH_EDITOR
+	virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent) override;
+	virtual void PostEditUndo() override;
+#endif
 #if WITH_EDITORONLY_DATA
 	virtual void GetAssetRegistryTags(FAssetRegistryTagsContext Context) const override;
 #endif
+
+private:
+	/** Shots with Edits applied, or empty when they have to be recomputed (see GetShots). */
+	mutable TArray<FFlowHMRCameraShot> ProcessedShots;
+	mutable bool bProcessedShotsValid = false;
+
+	/** Fills ProcessedShots if they are out of date. */
+	void EnsureProcessedShots() const;
 };

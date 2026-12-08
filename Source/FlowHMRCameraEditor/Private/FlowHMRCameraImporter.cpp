@@ -263,41 +263,6 @@ namespace FlowHMR::CameraJson
 		return true;
 	}
 
-	void ClassifyShot(FFlowHMRCameraShot& Shot, const FFlowHMRCameraImportOptions& Options)
-	{
-		if (Shot.Keys.IsEmpty())
-		{
-			Shot.Kind = EFlowHMRShotKind::NoCamera;
-			return;
-		}
-
-		const FFlowHMRCameraKey& First = Shot.Keys[0];
-		double MaxTravel = 0.0;
-		double MaxTurnDegrees = 0.0;
-		float MinFx = First.Fx;
-		float MaxFx = First.Fx;
-		for (const FFlowHMRCameraKey& Key : Shot.Keys)
-		{
-			MaxTravel = FMath::Max(MaxTravel, FVector::Dist(First.Location, Key.Location));
-			MaxTurnDegrees = FMath::Max(MaxTurnDegrees, FMath::RadiansToDegrees(First.Rotation.AngularDistance(Key.Rotation)));
-			MinFx = FMath::Min(MinFx, Key.Fx);
-			MaxFx = FMath::Max(MaxFx, Key.Fx);
-		}
-
-		if (MaxFx - MinFx > Options.ZoomFocalThreshold)
-		{
-			Shot.Kind = EFlowHMRShotKind::Zoom;
-		}
-		else if (MaxTravel > Options.MovingTranslationThreshold || MaxTurnDegrees > Options.MovingRotationThreshold)
-		{
-			Shot.Kind = EFlowHMRShotKind::Moving;
-		}
-		else
-		{
-			Shot.Kind = EFlowHMRShotKind::Static;
-		}
-	}
-
 	/** Job id from a pairing.json next to the camera.json or in its parent directory; empty if there is none. */
 	FString FindJobId(const FString& CameraJsonFilename)
 	{
@@ -317,6 +282,41 @@ namespace FlowHMR::CameraJson
 			}
 		}
 		return FString();
+	}
+}
+
+void FlowHMR::ClassifyShot(FFlowHMRCameraShot& Shot, const FFlowHMRCameraImportOptions& Options)
+{
+	if (Shot.Keys.IsEmpty())
+	{
+		Shot.Kind = EFlowHMRShotKind::NoCamera;
+		return;
+	}
+
+	const FFlowHMRCameraKey& First = Shot.Keys[0];
+	double MaxTravel = 0.0;
+	double MaxTurnDegrees = 0.0;
+	float MinFx = First.Fx;
+	float MaxFx = First.Fx;
+	for (const FFlowHMRCameraKey& Key : Shot.Keys)
+	{
+		MaxTravel = FMath::Max(MaxTravel, FVector::Dist(First.Location, Key.Location));
+		MaxTurnDegrees = FMath::Max(MaxTurnDegrees, FMath::RadiansToDegrees(First.Rotation.AngularDistance(Key.Rotation)));
+		MinFx = FMath::Min(MinFx, Key.Fx);
+		MaxFx = FMath::Max(MaxFx, Key.Fx);
+	}
+
+	if (MaxFx - MinFx > Options.ZoomFocalThreshold)
+	{
+		Shot.Kind = EFlowHMRShotKind::Zoom;
+	}
+	else if (MaxTravel > Options.MovingTranslationThreshold || MaxTurnDegrees > Options.MovingRotationThreshold)
+	{
+		Shot.Kind = EFlowHMRShotKind::Moving;
+	}
+	else
+	{
+		Shot.Kind = EFlowHMRShotKind::Static;
 	}
 }
 
@@ -412,6 +412,7 @@ void FlowHMR::ApplyParsedCamera(const FFlowHMRParsedCamera& Parsed, UFlowHMRCame
 			Take.AssetImportData->Update(Parsed.SourceFilename);
 		}
 	}
+	Take.RefreshProcessedShots();
 	Take.MarkPackageDirty();
 }
 

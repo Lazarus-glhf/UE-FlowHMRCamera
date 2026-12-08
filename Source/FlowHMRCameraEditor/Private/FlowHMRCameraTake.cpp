@@ -1,5 +1,7 @@
 #include "FlowHMRCameraTake.h"
 #include "FlowHMRCameraConversion.h"
+#include "FlowHMRCameraEdits.h"
+#include "FlowHMRCameraImporter.h"
 #include "Algo/BinarySearch.h"
 #include "EditorFramework/AssetImportData.h"
 #include "UObject/AssetRegistryTagsContext.h"
@@ -15,6 +17,111 @@ void UFlowHMRCameraTake::PostInitProperties()
 	}
 #endif
 	Super::PostInitProperties();
+}
+
+void UFlowHMRCameraTake::PostLoad()
+{
+	Super::PostLoad();
+	// The edits must be loaded before they are applied.
+	for (UFlowHMRCameraEdit* Edit : Edits)
+	{
+		if (Edit)
+		{
+			Edit->ConditionalPostLoad();
+		}
+	}
+	RefreshProcessedShots();
+}
+
+void UFlowHMRCameraTake::PostDuplicate(bool bDuplicateForPIE)
+{
+	Super::PostDuplicate(bDuplicateForPIE);
+	RefreshProcessedShots();
+}
+
+#if WITH_EDITOR
+void UFlowHMRCameraTake::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent)
+{
+	Super::PostEditChangeProperty(PropertyChangedEvent);
+	// Edits, an edit's settings (edited inline here) and the classification thresholds all change the processed shots.
+	RefreshProcessedShots();
+}
+
+void UFlowHMRCameraTake::PostEditUndo()
+{
+	Super::PostEditUndo();
+	RefreshProcessedShots();
+}
+#endif
+
+const TArray<FFlowHMRCameraShot>& UFlowHMRCameraTake::GetShots(EFlowHMRCameraData Data) const
+{
+	if (Data == EFlowHMRCameraData::Original)
+	{
+		return Shots;
+	}
+	EnsureProcessedShots();
+	return ProcessedShots;
+}
+
+void UFlowHMRCameraTake::EnsureProcessedShots() const
+{
+	if (bProcessedShotsValid)
+	{
+		return;
+	}
+
+	ProcessedShots = Shots;
+	for (const UFlowHMRCameraEdit* Edit : Edits)
+	{
+		if (Edit)
+		{
+			Edit->Apply(Shots, ProcessedShots);
+		}
+	}
+	for (FFlowHMRCameraShot& Shot : ProcessedShots)
+	{
+		FlowHMR::ClassifyShot(Shot, ImportOptions);
+	}
+	bProcessedShotsValid = true;
+}
+
+void UFlowHMRCameraTake::RefreshProcessedShots()
+{
+	bProcessedShotsValid = false;
+	EnsureProcessedShots();
+}
+
+TArray<UFlowHMRCameraEdit*> UFlowHMRCameraTake::DuplicateEdits(UObject* NewOuter) const
+{
+	TArray<UFlowHMRCameraEdit*> Copies;
+	for (const UFlowHMRCameraEdit* Edit : Edits)
+	{
+		if (Edit)
+		{
+			Copies.Add(DuplicateObject<UFlowHMRCameraEdit>(Edit, NewOuter));
+		}
+	}
+	return Copies;
+}
+
+void UFlowHMRCameraTake::SetEdits(const TArray<UFlowHMRCameraEdit*>& NewEdits)
+{
+	Edits.Reset();
+	for (UFlowHMRCameraEdit* Edit : NewEdits)
+	{
+		if (!Edit)
+		{
+			continue;
+		}
+		if (Edit->GetOuter() != this)
+		{
+			Edit->Rename(nullptr, this, REN_DontCreateRedirectors | REN_NonTransactional);
+		}
+		Edit->SetFlags(RF_Transactional);
+		Edits.Add(Edit);
+	}
+	RefreshProcessedShots();
 }
 
 #if WITH_EDITORONLY_DATA
@@ -49,9 +156,10 @@ void UFlowHMRCameraTake::FillLens(FFlowHMRCameraSample& Sample, float Fx, float 
 	Sample.FocalLength = FlowHMR::FxToFocalLength(Fx, ImageSize.X, SensorWidth);
 }
 
-FFlowHMRCameraSample UFlowHMRCameraTake::SampleAtFrame(float Frame) const
+FFlowHMRCameraSample UFlowHMRCameraTake::SampleAtFrame(float Frame, EFlowHMRCameraData Data) const
 {
 	FFlowHMRCameraSample Sample;
+	const TArray<FFlowHMRCameraShot>& DataShots = GetShots(Data);
 
 	const int32 ShotIndex = FindShotIndex(FMath::FloorToInt32(Frame));
 	if (ShotIndex == INDEX_NONE)
@@ -59,7 +167,7 @@ FFlowHMRCameraSample UFlowHMRCameraTake::SampleAtFrame(float Frame) const
 		return Sample;
 	}
 
-	const FFlowHMRCameraShot& Shot = Shots[ShotIndex];
+	const FFlowHMRCameraShot& Shot = DataShots[ShotIndex];
 	Sample.ShotIndex = ShotIndex;
 	Sample.ShotId = Shot.ShotId;
 

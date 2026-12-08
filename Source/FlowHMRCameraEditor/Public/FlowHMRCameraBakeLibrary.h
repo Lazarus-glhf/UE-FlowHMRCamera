@@ -30,7 +30,7 @@ struct FLOWHMRCAMERAEDITOR_API FFlowHMRLevelSequenceBakeOptions
 	bool bDisableFocus = true;
 };
 
-/** Derives Sequencer assets from a FlowHMR camera take. */
+/** Derives Sequencer assets from a FlowHMR camera take. Bakes use the take's processed data (its edits applied). */
 UCLASS()
 class FLOWHMRCAMERAEDITOR_API UFlowHMRCameraBakeLibrary : public UBlueprintFunctionLibrary
 {
@@ -60,7 +60,7 @@ public:
 	static ULevelSequence* BakeLevelSequenceAsset(UFlowHMRCameraTake* Take, const FString& PackagePath, const FString& AssetName, const FFlowHMRLevelSequenceBakeOptions& Options);
 
 	/**
-	 * Bakes a Camera Animation Sequence asset per Moving or Zoom shot, named <AssetPrefix>_Shot<id> (with
+	 * Bakes a Camera Animation Sequence asset per shot whose processed data is Moving or Zoom, named <AssetPrefix>_Shot<id> (with
 	 * _F<start frame> appended when the shot id is used by more than one shot). Does not save.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "FlowHMR|Camera")
