@@ -8,10 +8,14 @@
 
 #define LOCTEXT_NAMESPACE "FlowHMRCameraNaming"
 
-FString FlowHMR::Naming::GetSourceDirectoryName(const FString& Filename)
+namespace FlowHMR::Naming
 {
-	// GetCleanFilename, not GetBaseFilename: a directory has no extension to strip, so "take.v2" must stay whole.
-	return ObjectTools::SanitizeObjectName(FPaths::GetCleanFilename(FPaths::GetPath(Filename)));
+	/** Name of the directory holding Filename, made usable in an asset name. Empty for a file at a drive root. */
+	static FString GetSourceDirectoryName(const FString& Filename)
+	{
+		// GetCleanFilename, not GetBaseFilename: a directory has no extension to strip, so "take.v2" must stay whole.
+		return ObjectTools::SanitizeObjectName(FPaths::GetCleanFilename(FPaths::GetPath(Filename)));
+	}
 }
 
 FString FlowHMR::Naming::GetDefaultTakeName(const FString& Filename)

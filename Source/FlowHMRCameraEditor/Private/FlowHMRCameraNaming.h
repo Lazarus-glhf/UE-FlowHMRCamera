@@ -2,26 +2,16 @@
 
 #include "CoreMinimal.h"
 
-/** Asset names shared by the import commandlet and the interactive import: <Prefix><Name>. */
+/** Camera take asset names used by the interactive import: <Prefix><Name>. */
 namespace FlowHMR::Naming
 {
 	inline const TCHAR* const TakeAssetPrefix = TEXT("CT_");
-	inline const TCHAR* const LevelSequenceAssetPrefix = TEXT("LS_");
-	inline const TCHAR* const CameraAnimAssetPrefix = TEXT("CAS_");
 
 	/**
-	 * Name of the directory holding Filename, made usable in an asset name (characters that are not allowed, including
-	 * dots, become '_', so "take.v2" gives "take_v2"). Empty for a file at a drive root.
-	 */
-	FString GetSourceDirectoryName(const FString& Filename);
-
-	/**
-	 * Take name the import window proposes: CT_<GetSourceDirectoryName> for a camera.json (every FlowHMR export is called
-	 * camera.json, so the file name says nothing), or CT_<file name> for a file with another name. Empty if neither gives
-	 * a usable name.
-	 *
-	 * The import commandlet always uses the directory name instead, as documented for its -Name argument, so a scripted
-	 * run's asset names do not depend on what the export file is called.
+	 * Take name the import window proposes: CT_<name of the directory holding the file> for a camera.json (every FlowHMR
+	 * export is called camera.json, so the file name says nothing), or CT_<file name> for a file with another name.
+	 * Characters that are not allowed in an asset name, including dots, become '_' (so "take.v2" gives "CT_take_v2").
+	 * Empty if neither gives a usable name.
 	 */
 	FString GetDefaultTakeName(const FString& Filename);
 
