@@ -8,6 +8,47 @@
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(FlowHMRCameraTake)
 
+namespace FlowHMR::TakeProcessing
+{
+	/** Differences below these count as unchanged (they are rounding, not edits). */
+	constexpr double LocationChangeTolerance = 1e-3;
+	constexpr double RotationChangeToleranceDegrees = 1e-3;
+	constexpr double FxChangeTolerance = 1e-3;
+
+	/** How far a processed shot is from the imported one. Both have the same layout. */
+	FFlowHMRCameraShotChanges CompareShots(const FFlowHMRCameraShot& Original, const FFlowHMRCameraShot& Processed)
+	{
+		FFlowHMRCameraShotChanges Changes;
+		Changes.ShotId = Processed.ShotId;
+		Changes.StartFrame = Processed.StartFrame;
+		Changes.EndFrame = Processed.EndFrame;
+		Changes.Kind = Processed.Kind;
+		Changes.NumKeys = Processed.Keys.Num();
+		if (!ensure(Original.Keys.Num() == Processed.Keys.Num()))
+		{
+			return Changes;
+		}
+
+		for (int32 Index = 0; Index < Processed.Keys.Num(); ++Index)
+		{
+			const FFlowHMRCameraKey& Before = Original.Keys[Index];
+			const FFlowHMRCameraKey& After = Processed.Keys[Index];
+			const double LocationChange = FVector::Dist(Before.Location, After.Location);
+			const double RotationChange = FMath::RadiansToDegrees(Before.Rotation.AngularDistance(After.Rotation));
+			const double FxChange = FMath::Abs(static_cast<double>(After.Fx) - Before.Fx);
+
+			Changes.MaxLocationChange = FMath::Max(Changes.MaxLocationChange, static_cast<float>(LocationChange));
+			Changes.MaxRotationChange = FMath::Max(Changes.MaxRotationChange, static_cast<float>(RotationChange));
+			Changes.MaxFxChange = FMath::Max(Changes.MaxFxChange, static_cast<float>(FxChange));
+			if (LocationChange > LocationChangeTolerance || RotationChange > RotationChangeToleranceDegrees || FxChange > FxChangeTolerance)
+			{
+				++Changes.ChangedKeys;
+			}
+		}
+		return Changes;
+	}
+}
+
 void UFlowHMRCameraTake::PostInitProperties()
 {
 #if WITH_EDITORONLY_DATA
@@ -90,6 +131,12 @@ void UFlowHMRCameraTake::RefreshProcessedShots()
 {
 	bProcessedShotsValid = false;
 	EnsureProcessedShots();
+
+	ShotChanges.Reset(Shots.Num());
+	for (int32 Index = 0; Index < Shots.Num(); ++Index)
+	{
+		ShotChanges.Add(FlowHMR::TakeProcessing::CompareShots(Shots[Index], ProcessedShots[Index]));
+	}
 }
 
 TArray<UFlowHMRCameraEdit*> UFlowHMRCameraTake::DuplicateEdits(UObject* NewOuter) const

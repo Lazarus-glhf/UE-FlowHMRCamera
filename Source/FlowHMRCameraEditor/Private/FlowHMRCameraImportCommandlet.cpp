@@ -40,6 +40,7 @@ namespace FlowHMR::ImportCommandlet
 		bool bBakeLevelSequence = true;
 		bool bBakeCameraAnims = true;
 		bool bCameraAnimFocalLength = false;
+		FFlowHMRKeyReductionOptions KeyReduction;
 	};
 
 	bool ParseCommandletArgs(const FString& Params, FImportCommandletArgs& OutArgs)
@@ -65,6 +66,10 @@ namespace FlowHMR::ImportCommandlet
 		OutArgs.bBakeLevelSequence = !FParse::Param(*Params, TEXT("NoLevelSequence"));
 		OutArgs.bBakeCameraAnims = !FParse::Param(*Params, TEXT("NoCameraAnims"));
 		OutArgs.bCameraAnimFocalLength = FParse::Param(*Params, TEXT("CameraAnimFocal"));
+		OutArgs.KeyReduction.bReduceKeys = !FParse::Param(*Params, TEXT("NoKeyReduction"));
+		FParse::Value(*Params, TEXT("LocationTolerance="), OutArgs.KeyReduction.LocationTolerance);
+		FParse::Value(*Params, TEXT("RotationTolerance="), OutArgs.KeyReduction.RotationTolerance);
+		FParse::Value(*Params, TEXT("FocalTolerance="), OutArgs.KeyReduction.FocalLengthTolerance);
 		return true;
 	}
 
@@ -133,20 +138,22 @@ namespace FlowHMR::ImportCommandlet
 			*Take.JobId, Take.FrameStart, Take.FrameEnd, Take.Shots.Num(), Take.SourceTrackStart, *Take.QualityStatus, *Degraded,
 			Take.Edits.Num());
 
-		// What the bakes use: the processed data (same shots and keys as imported; Kind classified from the processed data).
-		for (const FFlowHMRCameraShot& Shot : Take.GetShots(EFlowHMRCameraData::Processed))
+		// What the bakes use: the processed data, with how far the edits moved it from the imported data.
+		for (const FFlowHMRCameraShotChanges& Shot : Take.ShotChanges)
 		{
-			UE_LOG(LogFlowHMRCameraCommandlet, Display, TEXT("  shot %3d  frames [%4d, %4d)  keys %4d  %s"),
-				Shot.ShotId, Shot.StartFrame, Shot.EndFrame, Shot.Keys.Num(),
-				*StaticEnum<EFlowHMRShotKind>()->GetNameStringByValue(static_cast<int64>(Shot.Kind)));
+			UE_LOG(LogFlowHMRCameraCommandlet, Display, TEXT("  shot %3d  frames [%4d, %4d)  keys %4d  %-8s  edited keys %4d"),
+				Shot.ShotId, Shot.StartFrame, Shot.EndFrame, Shot.NumKeys,
+				*StaticEnum<EFlowHMRShotKind>()->GetNameStringByValue(static_cast<int64>(Shot.Kind)), Shot.ChangedKeys);
 		}
 	}
 
 	/** Bakes and saves <Dest>/LS_<Name>. */
 	bool BakeAndSaveLevelSequence(UFlowHMRCameraTake& Take, const FImportCommandletArgs& Args)
 	{
+		FFlowHMRLevelSequenceBakeOptions Options;
+		Options.KeyReduction = Args.KeyReduction;
 		ULevelSequence* Sequence = UFlowHMRCameraBakeLibrary::BakeLevelSequenceAsset(&Take, Args.Dest,
-			LevelSequenceAssetPrefix + Args.Name, FFlowHMRLevelSequenceBakeOptions());
+			LevelSequenceAssetPrefix + Args.Name, Options);
 		return Sequence && SaveAsset(Sequence);
 	}
 
@@ -154,7 +161,7 @@ namespace FlowHMR::ImportCommandlet
 	bool BakeAndSaveCameraAnims(UFlowHMRCameraTake& Take, const FImportCommandletArgs& Args)
 	{
 		const TArray<UCameraAnimationSequence*> CameraAnims = UFlowHMRCameraBakeLibrary::BakeCameraAnimationSequenceAssets(&Take,
-			Args.Dest, CameraAnimAssetPrefix + Args.Name, Args.bCameraAnimFocalLength);
+			Args.Dest, CameraAnimAssetPrefix + Args.Name, Args.bCameraAnimFocalLength, Args.KeyReduction);
 
 		bool bAllSaved = true;
 		for (UCameraAnimationSequence* CameraAnim : CameraAnims)

@@ -104,6 +104,48 @@ struct FLOWHMRCAMERAEDITOR_API FFlowHMRCameraShot
 	bool ContainsFrame(int32 Frame) const { return Frame >= StartFrame && Frame < EndFrame; }
 };
 
+/** How much a take's edits changed one shot, compared with the imported data. */
+USTRUCT(BlueprintType)
+struct FLOWHMRCAMERAEDITOR_API FFlowHMRCameraShotChanges
+{
+	GENERATED_BODY()
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "FlowHMR")
+	int32 ShotId = INDEX_NONE;
+
+	/** First frame of the shot (track-relative, inclusive). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "FlowHMR")
+	int32 StartFrame = 0;
+
+	/** End of the shot (track-relative, exclusive). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "FlowHMR")
+	int32 EndFrame = 0;
+
+	/** Classification of the processed data (what the bakes use). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "FlowHMR")
+	EFlowHMRShotKind Kind = EFlowHMRShotKind::NoCamera;
+
+	/** Keys whose processed data differs from the imported data. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "FlowHMR")
+	int32 ChangedKeys = 0;
+
+	/** Total recovered keys of the shot. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "FlowHMR")
+	int32 NumKeys = 0;
+
+	/** Largest change of the camera position over the shot, in centimetres. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "FlowHMR")
+	float MaxLocationChange = 0.f;
+
+	/** Largest change of the camera orientation over the shot, in degrees. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "FlowHMR")
+	float MaxRotationChange = 0.f;
+
+	/** Largest change of Fx over the shot, in pixels. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "FlowHMR")
+	float MaxFxChange = 0.f;
+};
+
 /** Result of sampling a take at a point in time. */
 USTRUCT(BlueprintType)
 struct FLOWHMRCAMERAEDITOR_API FFlowHMRCameraSample

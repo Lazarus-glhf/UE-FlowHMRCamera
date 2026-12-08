@@ -81,3 +81,39 @@ private:
 	/** Tells the owning take that its processed data is out of date. */
 	void NotifyOwningTake();
 };
+
+/**
+ * Filters jitter. Each key becomes a weighted local linear fit of the keys around it in the same shot (never across a
+ * cut), so steady motion is kept and the start and end of a shot are not pulled inwards. Rotations are filtered as
+ * rotations (not as Euler angles), and the field of view by its focal length Fx, with Fy scaled to keep their ratio.
+ */
+UCLASS(meta = (DisplayName = "Smooth (Filter Jitter)"))
+class FLOWHMRCAMERAEDITOR_API UFlowHMRCameraSmoothEdit : public UFlowHMRCameraEdit
+{
+	GENERATED_BODY()
+
+public:
+	UFlowHMRCameraSmoothEdit();
+
+	/**
+	 * Strength of the filter: the standard deviation, in frames, of its Gaussian weights. Keys up to three times this many
+	 * frames away contribute. Larger values remove more jitter but also more of the real motion.
+	 */
+	UPROPERTY(EditAnywhere, Category = "Smooth", meta = (ClampMin = 0.1, UIMin = 0.5, UIMax = 30))
+	float SmoothingFrames = 3.f;
+
+protected:
+	virtual void ComputeShot(const FFlowHMRCameraShot& Original, const FFlowHMRCameraShot& Current, TConstArrayView<float> Weights,
+		FFlowHMRCameraShot& Target) const override;
+};
+
+/** Restores the imported data, undoing what the edits before it in the list did to its range and channels. */
+UCLASS(meta = (DisplayName = "Restore Original"))
+class FLOWHMRCAMERAEDITOR_API UFlowHMRCameraRestoreEdit : public UFlowHMRCameraEdit
+{
+	GENERATED_BODY()
+
+protected:
+	virtual void ComputeShot(const FFlowHMRCameraShot& Original, const FFlowHMRCameraShot& Current, TConstArrayView<float> Weights,
+		FFlowHMRCameraShot& Target) const override;
+};

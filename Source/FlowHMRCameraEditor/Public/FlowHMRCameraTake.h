@@ -84,12 +84,16 @@ public:
 	// ---- Processing -------------------------------------------------------------------------
 
 	/**
-	 * Non-destructive edits, applied in order to the imported shots; a later edit overrides an earlier one. Disable or
-	 * remove an edit to drop it. Kept on re-import.
+	 * Non-destructive edits, applied in order to the imported shots; a later edit overrides an earlier one. Add a Restore
+	 * Original edit to bring back the imported data for any range and channels, or disable or remove an edit to drop it.
+	 * Kept on re-import.
 	 */
 	UPROPERTY(EditAnywhere, Instanced, Category = "Processing")
 	TArray<TObjectPtr<UFlowHMRCameraEdit>> Edits;
 
+	/** Per shot, how far the processed data is from the imported data. Updated whenever the edits change. */
+	UPROPERTY(VisibleAnywhere, Transient, Category = "Processing")
+	TArray<FFlowHMRCameraShotChanges> ShotChanges;
 
 	// ---- Settings ---------------------------------------------------------------------------
 
@@ -151,7 +155,7 @@ public:
 	const TArray<FFlowHMRCameraShot>& GetShots(EFlowHMRCameraData Data) const;
 
 	/**
-	 * Recomputes the processed shots from Shots and Edits. Runs by itself on load, import, undo and when
+	 * Recomputes the processed shots and ShotChanges from Shots and Edits. Runs by itself on load, import, undo and when
 	 * the take or an edit is changed in the editor; call it after changing Edits from code.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "FlowHMR|Camera")

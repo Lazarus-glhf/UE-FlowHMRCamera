@@ -9,6 +9,32 @@ class ULevelSequence;
 class UCameraAnimationSequence;
 class UMovieScene;
 
+/**
+ * Key reduction for baked curves. The source has a key per frame; with reduction, keys that linear interpolation between
+ * the remaining keys reproduces within the tolerances are dropped (repeated values, still stretches and steady motion).
+ * Every source key stays within the tolerance of the baked curve, and each shot keeps its first and last key.
+ */
+USTRUCT(BlueprintType)
+struct FLOWHMRCAMERAEDITOR_API FFlowHMRKeyReductionOptions
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Key Reduction")
+	bool bReduceKeys = true;
+
+	/** Largest allowed error of each location channel (X, Y, Z), in centimetres. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Key Reduction", meta = (ClampMin = 0.0, EditCondition = "bReduceKeys"))
+	float LocationTolerance = 0.1f;
+
+	/** Largest allowed error of each rotation channel (roll, pitch, yaw), in degrees. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Key Reduction", meta = (ClampMin = 0.0, EditCondition = "bReduceKeys"))
+	float RotationTolerance = 0.05f;
+
+	/** Largest allowed error of the focal length, in millimetres. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Key Reduction", meta = (ClampMin = 0.0, EditCondition = "bReduceKeys"))
+	float FocalLengthTolerance = 0.01f;
+};
+
 USTRUCT(BlueprintType)
 struct FLOWHMRCAMERAEDITOR_API FFlowHMRLevelSequenceBakeOptions
 {
@@ -28,6 +54,9 @@ struct FLOWHMRCAMERAEDITOR_API FFlowHMRLevelSequenceBakeOptions
 	/** Turn off camera focus (depth of field) on the baked cameras; the source has no focus data. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Bake")
 	bool bDisableFocus = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Bake")
+	FFlowHMRKeyReductionOptions KeyReduction;
 };
 
 /** Derives Sequencer assets from a FlowHMR camera take. Bakes use the take's processed data (its edits applied). */
@@ -48,9 +77,10 @@ public:
 	 * Bakes one shot as a Camera Animation Sequence: the camera motion relative to the shot's first recovered
 	 * key, in camera space (play it with CameraLocal play space). Frame 0 is the shot's first frame.
 	 * Focal length is absolute in a camera animation, so it is only keyed when bBakeFocalLength is set.
+	 * Key reduction applies to the relative motion.
 	 */
-	UFUNCTION(BlueprintCallable, Category = "FlowHMR|Camera")
-	static UCameraAnimationSequence* BakeCameraAnimationSequence(UFlowHMRCameraTake* Take, int32 ShotIndex, UObject* Outer, FName Name, bool bBakeFocalLength = false);
+	UFUNCTION(BlueprintCallable, Category = "FlowHMR|Camera", meta = (AutoCreateRefTerm = "KeyReduction"))
+	static UCameraAnimationSequence* BakeCameraAnimationSequence(UFlowHMRCameraTake* Take, int32 ShotIndex, UObject* Outer, FName Name, bool bBakeFocalLength, const FFlowHMRKeyReductionOptions& KeyReduction);
 
 	/**
 	 * BakeLevelSequence into a new (or replaced) asset at PackagePath/AssetName. An existing asset is only replaced once
@@ -63,8 +93,8 @@ public:
 	 * Bakes a Camera Animation Sequence asset per shot whose processed data is Moving or Zoom, named <AssetPrefix>_Shot<id> (with
 	 * _F<start frame> appended when the shot id is used by more than one shot). Does not save.
 	 */
-	UFUNCTION(BlueprintCallable, Category = "FlowHMR|Camera")
-	static TArray<UCameraAnimationSequence*> BakeCameraAnimationSequenceAssets(UFlowHMRCameraTake* Take, const FString& PackagePath, const FString& AssetPrefix, bool bBakeFocalLength = false);
+	UFUNCTION(BlueprintCallable, Category = "FlowHMR|Camera", meta = (AutoCreateRefTerm = "KeyReduction"))
+	static TArray<UCameraAnimationSequence*> BakeCameraAnimationSequenceAssets(UFlowHMRCameraTake* Take, const FString& PackagePath, const FString& AssetPrefix, bool bBakeFocalLength, const FFlowHMRKeyReductionOptions& KeyReduction);
 
 	/** Tick in a baked movie scene for a take-local frame (0 = first frame of the baked range). */
 	static FFrameNumber LocalFrameToTick(const UMovieScene& MovieScene, int32 LocalFrame);

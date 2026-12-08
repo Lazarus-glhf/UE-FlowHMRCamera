@@ -203,27 +203,10 @@ namespace FlowHMR::Bake
 		}
 	}
 
-	/** Keys location and rotation. Euler angles are unwound against the previous key so curves stay continuous. */
-	struct FTransformKeyer
+	/** Turns key rotations into Euler angles, unwound against the previous key so curves stay continuous. */
+	struct FEulerUnwinder
 	{
-		/** Double channels of a 3D transform section, in order (scale X/Y/Z follow and are not keyed). */
-		enum EChannel : int32
-		{
-			LocationX,
-			LocationY,
-			LocationZ,
-			RotationRoll,
-			RotationPitch,
-			RotationYaw,
-		};
-
-		TArrayView<FMovieSceneDoubleChannel*> Channels;
 		TOptional<FRotator> Previous;
-
-		explicit FTransformKeyer(UMovieScene3DTransformSection& Section)
-			: Channels(Section.GetChannelProxy().GetChannels<FMovieSceneDoubleChannel>())
-		{
-		}
 
 		/** The same angles moved by whole turns to lie within 180 degrees of the previous key. */
 		FRotator Unwind(const FRotator& Euler) const
@@ -241,7 +224,7 @@ namespace FlowHMR::Bake
 				+ FMath::Abs(Euler.Roll - Previous->Roll);
 		}
 
-		void AddKey(FFrameNumber Tick, const FVector& Location, const FQuat& Rotation)
+		FRotator Next(const FQuat& Rotation)
 		{
 			FRotator Euler = Rotation.Rotator();
 			if (Previous.IsSet())
@@ -253,42 +236,151 @@ namespace FlowHMR::Bake
 				Euler = DistanceToPrevious(Flipped) < DistanceToPrevious(Direct) ? Flipped : Direct;
 			}
 			Previous = Euler;
-
-			Channels[LocationX]->AddLinearKey(Tick, Location.X);
-			Channels[LocationY]->AddLinearKey(Tick, Location.Y);
-			Channels[LocationZ]->AddLinearKey(Tick, Location.Z);
-			Channels[RotationRoll]->AddLinearKey(Tick, Euler.Roll);
-			Channels[RotationPitch]->AddLinearKey(Tick, Euler.Pitch);
-			Channels[RotationYaw]->AddLinearKey(Tick, Euler.Yaw);
+			return Euler;
 		}
 	};
 
 	/**
-	 * Keys every recovered key of a shot into TransformSection and, when given, FocalChannel. With RelativeTo set, the
-	 * transform is keyed relative to it, in its space; otherwise it is keyed as is.
+	 * Indices of the samples (X[i], Y[i]) to keep so that linear interpolation between the kept samples is within
+	 * Tolerance of every sample (Ramer-Douglas-Peucker on the value error). X must increase. The first and last samples
+	 * are always kept.
+	 */
+	TArray<int32> ReduceLinearKeys(TConstArrayView<double> X, TConstArrayView<double> Y, double Tolerance)
+	{
+		const int32 Num = X.Num();
+		TArray<bool> Keep;
+		Keep.Init(false, Num);
+		if (Num > 0)
+		{
+			Keep[0] = true;
+			Keep[Num - 1] = true;
+		}
+
+		TArray<TPair<int32, int32>, TInlineAllocator<64>> Segments;
+		if (Num > 2)
+		{
+			Segments.Emplace(0, Num - 1);
+		}
+		while (!Segments.IsEmpty())
+		{
+			const auto [First, Last] = Segments.Pop(EAllowShrinking::No);
+			const double Slope = (Y[Last] - Y[First]) / (X[Last] - X[First]);
+
+			int32 WorstIndex = INDEX_NONE;
+			double WorstError = Tolerance;
+			for (int32 Index = First + 1; Index < Last; ++Index)
+			{
+				const double Error = FMath::Abs(Y[First] + Slope * (X[Index] - X[First]) - Y[Index]);
+				if (Error > WorstError)
+				{
+					WorstError = Error;
+					WorstIndex = Index;
+				}
+			}
+			if (WorstIndex != INDEX_NONE)
+			{
+				Keep[WorstIndex] = true;
+				if (WorstIndex - First > 1)
+				{
+					Segments.Emplace(First, WorstIndex);
+				}
+				if (Last - WorstIndex > 1)
+				{
+					Segments.Emplace(WorstIndex, Last);
+				}
+			}
+		}
+
+		TArray<int32> Kept;
+		for (int32 Index = 0; Index < Num; ++Index)
+		{
+			if (Keep[Index])
+			{
+				Kept.Add(Index);
+			}
+		}
+		return Kept;
+	}
+
+	/** One curve of a shot, sampled at every recovered key. */
+	struct FKeyCurve
+	{
+		TArray<double> Values;
+
+		/** Adds the samples to Channel as linear keys, dropping those Reduction allows (Tolerance in curve units). */
+		template <typename ValueType, typename ChannelType>
+		void AddKeys(ChannelType& Channel, TConstArrayView<FFrameNumber> Ticks, TConstArrayView<double> Frames,
+			const FFlowHMRKeyReductionOptions& Reduction, float Tolerance) const
+		{
+			auto AddKey = [&](int32 Index) { Channel.AddLinearKey(Ticks[Index], static_cast<ValueType>(Values[Index])); };
+
+			if (!Reduction.bReduceKeys)
+			{
+				for (int32 Index = 0; Index < Values.Num(); ++Index)
+				{
+					AddKey(Index);
+				}
+				return;
+			}
+			for (const int32 Index : ReduceLinearKeys(Frames, Values, FMath::Max(Tolerance, 0.f)))
+			{
+				AddKey(Index);
+			}
+		}
+	};
+
+	/**
+	 * Keys every recovered key of a shot into TransformSection and, when given, FocalChannel, reduced as Reduction allows.
+	 * With RelativeTo set, the transform is keyed relative to it, in its space; otherwise it is keyed as is.
 	 */
 	void KeyShot(const UFlowHMRCameraTake& Take, const FFlowHMRCameraShot& Shot, const FTakeFrameToTick& ToTick,
 		UMovieScene3DTransformSection& TransformSection, FMovieSceneFloatChannel* FocalChannel,
-		const TOptional<FTransform>& RelativeTo = {})
+		const FFlowHMRKeyReductionOptions& Reduction, const TOptional<FTransform>& RelativeTo = {})
 	{
-		FTransformKeyer TransformKeys(TransformSection);
+		/** Double channels of a 3D transform section, in order (scale X/Y/Z follow and are not keyed). */
+		enum EChannel : int32
+		{
+			LocationX,
+			LocationY,
+			LocationZ,
+			RotationRoll,
+			RotationPitch,
+			RotationYaw,
+			NumKeyedChannels,
+		};
+
+		// Sample every curve at every key first; reduction then works on the final (unwound) values.
+		TArray<FFrameNumber> Ticks;
+		TArray<double> Frames;
+		FKeyCurve Curves[NumKeyedChannels];
+		FKeyCurve FocalCurve;
+		FEulerUnwinder Unwinder;
 		for (const FFlowHMRCameraKey& Key : Shot.Keys)
 		{
-			const FFrameNumber Tick = ToTick(Key.Frame);
-			if (RelativeTo.IsSet())
-			{
-				const FTransform Relative = Key.GetTransform().GetRelativeTransform(RelativeTo.GetValue());
-				TransformKeys.AddKey(Tick, Relative.GetLocation(), Relative.GetRotation());
-			}
-			else
-			{
-				TransformKeys.AddKey(Tick, Key.Location, Key.Rotation);
-			}
+			const FTransform Transform = RelativeTo.IsSet() ? Key.GetTransform().GetRelativeTransform(RelativeTo.GetValue()) : Key.GetTransform();
+			const FVector Location = Transform.GetLocation();
+			const FRotator Euler = Unwinder.Next(Transform.GetRotation());
 
-			if (FocalChannel)
-			{
-				FocalChannel->AddLinearKey(Tick, KeyFocalLength(Take, Key));
-			}
+			Ticks.Add(ToTick(Key.Frame));
+			Frames.Add(Key.Frame);
+			Curves[LocationX].Values.Add(Location.X);
+			Curves[LocationY].Values.Add(Location.Y);
+			Curves[LocationZ].Values.Add(Location.Z);
+			Curves[RotationRoll].Values.Add(Euler.Roll);
+			Curves[RotationPitch].Values.Add(Euler.Pitch);
+			Curves[RotationYaw].Values.Add(Euler.Yaw);
+			FocalCurve.Values.Add(KeyFocalLength(Take, Key));
+		}
+
+		TArrayView<FMovieSceneDoubleChannel*> Channels = TransformSection.GetChannelProxy().GetChannels<FMovieSceneDoubleChannel>();
+		for (int32 Channel = 0; Channel < NumKeyedChannels; ++Channel)
+		{
+			const float Tolerance = Channel <= LocationZ ? Reduction.LocationTolerance : Reduction.RotationTolerance;
+			Curves[Channel].AddKeys<double>(*Channels[Channel], Ticks, Frames, Reduction, Tolerance);
+		}
+		if (FocalChannel)
+		{
+			FocalCurve.AddKeys<float>(*FocalChannel, Ticks, Frames, Reduction, Reduction.FocalLengthTolerance);
 		}
 	}
 
@@ -340,7 +432,7 @@ namespace FlowHMR::Bake
 			FocalChannel = GetFocalLengthChannel(*FocalSection);
 		}
 
-		KeyShot(Take, Shot, ToTick, *TransformSection, FocalChannel);
+		KeyShot(Take, Shot, ToTick, *TransformSection, FocalChannel, Options.KeyReduction);
 
 		OutSections.Add(AddCameraCutSection(CutTrack, CameraGuid, ShotRange));
 		return true;
@@ -401,7 +493,7 @@ ULevelSequence* UFlowHMRCameraBakeLibrary::BakeLevelSequence(UFlowHMRCameraTake*
 				ExtendSections(PreviousSections, ToTick(Shot.EndFrame));
 			}
 			continue;
-		}
+		} 
 
 		PreviousSections.Reset();
 		if (!BakeShotCamera(*Sequence, *CutTrack, *Take, Shot, ToTick, Options, PreviousSections))
@@ -416,7 +508,7 @@ ULevelSequence* UFlowHMRCameraBakeLibrary::BakeLevelSequence(UFlowHMRCameraTake*
 	return Sequence;
 }
 
-UCameraAnimationSequence* UFlowHMRCameraBakeLibrary::BakeCameraAnimationSequence(UFlowHMRCameraTake* Take, int32 ShotIndex, UObject* Outer, FName Name, bool bBakeFocalLength)
+UCameraAnimationSequence* UFlowHMRCameraBakeLibrary::BakeCameraAnimationSequence(UFlowHMRCameraTake* Take, int32 ShotIndex, UObject* Outer, FName Name, bool bBakeFocalLength, const FFlowHMRKeyReductionOptions& KeyReduction)
 {
 	using namespace FlowHMR::Bake;
 
@@ -476,7 +568,7 @@ UCameraAnimationSequence* UFlowHMRCameraBakeLibrary::BakeCameraAnimationSequence
 	}
 
 	// Motion relative to the first recovered key, expressed in that key's camera space.
-	KeyShot(*Take, Shot, ToTick, *TransformSection, FocalChannel, FirstKey.GetTransform());
+	KeyShot(*Take, Shot, ToTick, *TransformSection, FocalChannel, KeyReduction, FirstKey.GetTransform());
 
 	Sequence->MarkPackageDirty();
 	return Sequence;
@@ -543,7 +635,8 @@ ULevelSequence* UFlowHMRCameraBakeLibrary::BakeLevelSequenceAsset(UFlowHMRCamera
 	return MoveToAssetPackage(Sequence, PackagePath, AssetName) ? Sequence : nullptr;
 }
 
-TArray<UCameraAnimationSequence*> UFlowHMRCameraBakeLibrary::BakeCameraAnimationSequenceAssets(UFlowHMRCameraTake* Take, const FString& PackagePath, const FString& AssetPrefix, bool bBakeFocalLength)
+TArray<UCameraAnimationSequence*> UFlowHMRCameraBakeLibrary::BakeCameraAnimationSequenceAssets(UFlowHMRCameraTake* Take, const FString& PackagePath,
+	const FString& AssetPrefix, bool bBakeFocalLength, const FFlowHMRKeyReductionOptions& KeyReduction)
 {
 	TArray<UCameraAnimationSequence*> Result;
 	if (!Take)
@@ -563,7 +656,8 @@ TArray<UCameraAnimationSequence*> UFlowHMRCameraBakeLibrary::BakeCameraAnimation
 		}
 
 		const FString AssetName = FString::Printf(TEXT("%s_Shot%03d%s"), *AssetPrefix, Shot.ShotId, *FlowHMR::Bake::DuplicateShotSuffix(*Take, Shot));
-		UCameraAnimationSequence* Sequence = BakeCameraAnimationSequence(Take, ShotIndex, GetTransientPackage(), NAME_None, bBakeFocalLength);
+		UCameraAnimationSequence* Sequence = BakeCameraAnimationSequence(Take, ShotIndex, GetTransientPackage(), NAME_None,
+			bBakeFocalLength, KeyReduction);
 		if (MoveToAssetPackage(Sequence, PackagePath, AssetName))
 		{
 			Result.Add(Sequence);

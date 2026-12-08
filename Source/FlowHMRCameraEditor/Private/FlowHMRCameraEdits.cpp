@@ -23,6 +23,40 @@ namespace FlowHMR::Edits
 			Current.Fy = bFull ? Target.Fy : FMath::Lerp(Current.Fy, Target.Fy, Weight);
 		}
 	}
+
+	/**
+	 * Weights of a local linear fit at a key: the fitted value there is the sum of Coefficients[i] * value of key First + i.
+	 * The keys from First to Last are weighted by a Gaussian of their frame distance to the key. The coefficients sum to 1.
+	 */
+	void LocalLinearFitCoefficients(TConstArrayView<FFlowHMRCameraKey> Keys, int32 Centre, int32 First, int32 Last, double Sigma, TArray<double>& OutCoefficients)
+	{
+		const double CentreFrame = Keys[Centre].Frame;
+		OutCoefficients.Reset();
+
+		double S0 = 0.0;
+		double S1 = 0.0;
+		double S2 = 0.0;
+		for (int32 Index = First; Index <= Last; ++Index)
+		{
+			const double Dt = Keys[Index].Frame - CentreFrame;
+			const double W = FMath::Exp(-0.5 * FMath::Square(Dt / Sigma));
+			OutCoefficients.Add(W);
+			S0 += W;
+			S1 += W * Dt;
+			S2 += W * Dt * Dt;
+		}
+
+		// Fitting a + b * dt by weighted least squares gives a = sum(w * (S2 - S1 * dt) * y) / (S0 * S2 - S1^2). With a
+		// single key (or no spread in time) there is no slope to fit, so fall back to the weighted mean.
+		const double Determinant = S0 * S2 - S1 * S1;
+		const bool bFitSlope = Determinant > 1e-9 * S0 * S2;
+		for (int32 Index = First; Index <= Last; ++Index)
+		{
+			double& Coefficient = OutCoefficients[Index - First];
+			const double Dt = Keys[Index].Frame - CentreFrame;
+			Coefficient = bFitSlope ? Coefficient * (S2 - S1 * Dt) / Determinant : Coefficient / S0;
+		}
+	}
 }
 
 void UFlowHMRCameraEdit::Apply(const TArray<FFlowHMRCameraShot>& Original, TArray<FFlowHMRCameraShot>& InOutShots) const
@@ -118,4 +152,95 @@ void UFlowHMRCameraEdit::NotifyOwningTake()
 	{
 		Take->RefreshProcessedShots();
 	}
+}
+
+UFlowHMRCameraSmoothEdit::UFlowHMRCameraSmoothEdit()
+{
+	BlendFrames = 5;
+}
+
+void UFlowHMRCameraSmoothEdit::ComputeShot(const FFlowHMRCameraShot& Original, const FFlowHMRCameraShot& Current, TConstArrayView<float> Weights, FFlowHMRCameraShot& Target) const
+{
+	const TArray<FFlowHMRCameraKey>& Keys = Current.Keys;
+	const double Sigma = FMath::Max(static_cast<double>(SmoothingFrames), 0.1);
+	const int32 Radius = FMath::CeilToInt32(3.0 * Sigma);
+	const bool bLocation = AffectsChannel(EFlowHMRCameraChannels::Location);
+	const bool bRotation = AffectsChannel(EFlowHMRCameraChannels::Rotation);
+	const bool bLens = AffectsChannel(EFlowHMRCameraChannels::Lens);
+
+	TArray<double> Coefficients;
+	for (int32 Centre = 0; Centre < Keys.Num(); ++Centre)
+	{
+		if (Weights[Centre] <= 0.f)
+		{
+			continue;
+		}
+
+		// Keys of this shot within Radius frames. Keys are sorted by frame; invalid frames simply have no key.
+		const int32 CentreFrame = Keys[Centre].Frame;
+		int32 First = Centre;
+		while (First > 0 && CentreFrame - Keys[First - 1].Frame <= Radius)
+		{
+			--First;
+		}
+		int32 Last = Centre;
+		while (Last < Keys.Num() - 1 && Keys[Last + 1].Frame - CentreFrame <= Radius)
+		{
+			++Last;
+		}
+		FlowHMR::Edits::LocalLinearFitCoefficients(Keys, Centre, First, Last, Sigma, Coefficients);
+
+		// Fit offsets from the centre key, which keeps the sums small and lets rotations be fitted in the tangent space
+		// at the centre rotation.
+		const FFlowHMRCameraKey& CentreKey = Keys[Centre];
+		const FQuat CentreInverse = CentreKey.Rotation.Inverse();
+		FVector LocationOffset = FVector::ZeroVector;
+		FVector RotationOffset = FVector::ZeroVector;
+		double FxOffset = 0.0;
+		for (int32 Index = First; Index <= Last; ++Index)
+		{
+			const double Coefficient = Coefficients[Index - First];
+			const FFlowHMRCameraKey& Key = Keys[Index];
+			if (bLocation)
+			{
+				LocationOffset += Coefficient * (Key.Location - CentreKey.Location);
+			}
+			if (bRotation)
+			{
+				// q and -q are the same rotation; take the one on the centre's side so the shorter path is fitted.
+				FQuat Relative = CentreInverse * Key.Rotation;
+				if (Relative.W < 0.0)
+				{
+					Relative = FQuat(-Relative.X, -Relative.Y, -Relative.Z, -Relative.W);
+				}
+				const FQuat Log = Relative.Log();
+				RotationOffset += Coefficient * FVector(Log.X, Log.Y, Log.Z);
+			}
+			if (bLens)
+			{
+				FxOffset += Coefficient * (static_cast<double>(Key.Fx) - CentreKey.Fx);
+			}
+		}
+
+		FFlowHMRCameraKey& TargetKey = Target.Keys[Centre];
+		if (bLocation)
+		{
+			TargetKey.Location = CentreKey.Location + LocationOffset;
+		}
+		if (bRotation)
+		{
+			TargetKey.Rotation = (CentreKey.Rotation * FQuat(RotationOffset.X, RotationOffset.Y, RotationOffset.Z, 0.0).Exp()).GetNormalized();
+		}
+		if (bLens && CentreKey.Fx > 0.f)
+		{
+			TargetKey.Fx = static_cast<float>(CentreKey.Fx + FxOffset);
+			TargetKey.Fy = CentreKey.Fy * TargetKey.Fx / CentreKey.Fx;
+		}
+	}
+}
+
+void UFlowHMRCameraRestoreEdit::ComputeShot(const FFlowHMRCameraShot& Original, const FFlowHMRCameraShot& Current,
+	TConstArrayView<float> Weights, FFlowHMRCameraShot& Target) const
+{
+	Target.Keys = Original.Keys;
 }

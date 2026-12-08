@@ -32,8 +32,8 @@ git clone https://github.com/Lazarus-glhf/UE-FlowHMRCamera.git FlowHMRCamera
 4. **烘焙**（`UFlowHMRCameraBakeLibrary`，Blueprint 也能调用），用的是处理后的数据：
    - `BakeLevelSequence(Asset)`：每个镜头一台 CineCamera，每个镜头一个 camera cut section，所以切镜头的位置在 Sequencer 里能分开看。
    - `BakeCameraAnimationSequence(Assets)`：每个运动或变焦镜头一个 Camera Animation Sequence，存的是相机空间里相对该镜头第一帧的运动。
-
-坐标转换：FlowHMR 的 `(x, y, z)` 对应 UE 的 `(x, z, y) * 100`（米转厘米），结果和 UE 原生导入 FlowHMR `camera.fbx` 一致。
+   - 两者都会减少关键帧（`KeyReduction`），见下面的"减少关键帧"。
+   - 接口变化：`BakeCameraAnimationSequence(Assets)` 末尾新增了 `KeyReduction` 参数，`bBakeFocalLength` 也不再有默认值。C++ 和 Python 调用时这两个参数都要传；Blueprint 节点的 `KeyReduction` 可以不连，不连时用默认设置。
 
 ## 数据处理
 
@@ -45,15 +45,34 @@ Take 的 `Shots` 始终是从 `camera.json` 导入的原始数据，处理不会
   - `ShotIds`：只处理这些镜头 id。留空表示帧范围内的所有镜头。
   - `BlendFrames`：帧范围的起点或终点落在镜头中间时，在范围内用这么多帧渐入渐出，避免接缝。落在切镜头处的边界不做过渡。
   - `bEnabled`：关掉后保留在列表里，但不起作用。
+- **Smooth (Filter Jitter)**：过滤抖动。每一帧取同一镜头内（不跨切镜头）附近帧的高斯加权局部线性拟合，匀速运动能保留，镜头首尾也不会被往内拉。旋转按四元数处理，不在欧拉角上做；FOV 对 Fx 过滤，Fy 按相同比例缩放。`SmoothingFrames` 是高斯的标准差（帧），越大越平滑，同时也会抹掉更多真实运动。
+- **Restore Original**：把它的范围和通道恢复成原始数据，覆盖列表里它前面的 Edit。想还原某段数据，可以在列表末尾加一个 Restore Original；想撤掉某个 Edit 的全部效果，直接关掉或删除它。
+- **查看改动**：`Processing > Shot Changes` 逐镜头列出处理后的分类、改动的关键帧数，以及位置（cm）、旋转（°）、Fx（像素）的最大变化。修改 Edits 后会自动更新。
 - Edits 在重新导入、commandlet 重跑、拖入同名文件覆盖已有 Take 时都会保留，并作用在新导入的数据上。帧范围用的是帧号而不是镜头序号，所以改了导入范围也不会错位；超出新范围的部分不起作用。
-- 镜头分类（Static / Moving / Zoom）会在处理后的数据上重新计算，Camera Animation 是否烘焙也按处理后的分类决定。如果处理后某个镜头从 Moving 变成了 Static，之前烘焙出的 `CAS_<Name>_Shot<id>` 不会被自动删除，需要手动清理。
+- 镜头分类（Static / Moving / Zoom）会在处理后的数据上重新计算，Camera Animation 是否烘焙也按处理后的分类决定。如果平滑后某个镜头从 Moving 变成了 Static，之前烘焙出的 `CAS_<Name>_Shot<id>` 不会被自动删除，需要手动清理。
 - 从 Python 或 C++ 直接改 `Edits` 后，要调用 `RefreshProcessedShots`。在编辑器面板里修改、撤销、加载、导入时会自动刷新，烘焙前也会刷新。
+
+## 减少关键帧
+
+原始数据每帧一个关键帧。烘焙时会删掉"用前后保留下来的关键帧线性插值就能还原"的关键帧，包括重复帧、静止段和匀速段。每个通道单独处理，误差有上限：每个原始帧上，烘焙曲线和原始值的差都不超过容差。每个镜头的首帧和末帧总会保留。
+
+| 选项 | 默认 | 单位 |
+|---|---|---|
+| `bReduceKeys` | 开 | |
+| `LocationTolerance` | 0.1 | cm，X/Y/Z 每个通道 |
+| `RotationTolerance` | 0.05 | 度，Roll/Pitch/Yaw 每个通道 |
+| `FocalLengthTolerance` | 0.01 | mm |
+
+保留下来的关键帧都是线性插值。原始数据抖动明显时，容差比抖动小就删不掉多少，建议先用 Smooth 过滤，再烘焙。
+
+坐标转换：FlowHMR 的 `(x, y, z)` 对应 UE 的 `(x, z, y) * 100`（米转厘米），结果和 UE 原生导入 FlowHMR `camera.fbx` 一致。
 
 ## Commandlet
 
 ```
 UnrealEditor-Cmd.exe <Project>.uproject -run=FlowHMRCameraImport "-Json=<path/camera.json>" [-Dest=/Game/FlowHMR]
     [-Name=<base name>] [-FrameStart=0] [-FrameEnd=-1] [-NoLevelSequence] [-NoCameraAnims] [-CameraAnimFocal]
+    [-NoKeyReduction] [-LocationTolerance=0.1] [-RotationTolerance=0.05] [-FocalTolerance=0.01]
 ```
 
 生成 `<Dest>/CT_<Name>`（Take）、`<Dest>/LS_<Name>`（Level Sequence）和 `<Dest>/CAS_<Name>_Shot<id>`（相机动画）。不传 `-Name` 时，`<Name>` 取 `camera.json` 所在的目录名，点号等非法字符会换成 `_`（例如 `take.v2` 得到 `take_v2`；旧版本会截成 `take`），不管文件本身叫什么。同一个镜头 id 出现在多段时，名字后面会加上 `_F<起始帧>`。已有同名资产只会在新资产烘焙成功后才被替换。任何资产导入、烘焙或保存失败时，commandlet 返回 1。
