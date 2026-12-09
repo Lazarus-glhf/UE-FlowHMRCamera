@@ -2,10 +2,15 @@
 
 #include "CoreMinimal.h"
 
-/** Camera take asset names used by the interactive import: <Prefix><Name>. */
+/** Take 及其导出资产的命名：<前缀><Name>。 */
 namespace FlowHMR::Naming
 {
 	inline const TCHAR* const TakeAssetPrefix = TEXT("CT_");
+	inline const TCHAR* const LevelSequenceAssetPrefix = TEXT("LS_");
+	inline const TCHAR* const CameraAnimAssetPrefix = TEXT("CAS_");
+
+	/** Take 资产名去掉 CT_ 前缀；没有前缀时（如自动导入的 "camera"）返回原名。 */
+	FString GetTakeBaseName(const FString& TakeAssetName);
 
 	/**
 	 * Take name the import window proposes: CT_<name of the directory holding the file> for a camera.json (every FlowHMR

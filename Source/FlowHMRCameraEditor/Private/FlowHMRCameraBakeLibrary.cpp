@@ -14,6 +14,7 @@
 #include "MovieScene.h"
 #include "MovieSceneObjectBindingID.h"
 #include "ObjectTools.h"
+#include "Misc/PackageName.h"
 #include "Editor.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "Sections/MovieScene3DTransformSection.h"
@@ -581,7 +582,18 @@ bool UFlowHMRCameraBakeLibrary::MoveToAssetPackage(UObject* NewAsset, const FStr
 		return false;
 	}
 
-	UPackage* Package = CreatePackage(*(PackagePath / AssetName));
+	// 某些非法包名（如含 "//"）会让 CreatePackage 直接崩溃，先校验。
+	const FString PackageName = PackagePath / AssetName;
+	FText Reason;
+	if (!FName::IsValidXName(AssetName, INVALID_OBJECTNAME_CHARACTERS INVALID_LONGPACKAGE_CHARACTERS, &Reason)
+		|| !FPackageName::IsValidLongPackageName(PackageName, /*bIncludeReadOnlyRoots*/ false, &Reason))
+	{
+		UE_LOG(LogFlowHMRCameraBake, Error, TEXT("Cannot create %s: %s"), *PackageName, *Reason.ToString());
+		FlowHMR::Bake::DiscardObject(NewAsset);
+		return false;
+	}
+
+	UPackage* Package = CreatePackage(*PackageName);
 	Package->FullyLoad();
 
 	UObject* Existing = StaticFindObject(UObject::StaticClass(), Package, *AssetName);

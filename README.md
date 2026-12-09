@@ -35,6 +35,7 @@ git clone https://github.com/Lazarus-glhf/UE-FlowHMRCamera.git FlowHMRCamera
    - `BakeCameraAnimationSequence(Assets)`：每个运动或变焦镜头一个 Camera Animation Sequence，存的是相机空间里相对该镜头第一帧的运动。
    - 两者都会减少关键帧（`KeyReduction`），见下面的"减少关键帧"。
    - 生成资产用 `BakeLevelSequenceAsset` / `BakeCameraAnimationSequenceAssets`。相机动画命名为 `<前缀>_Shot<id>`，同一个镜头 id 出现在多段时再加上 `_F<起始帧>`。已有同名资产只会在新资产烘焙成功后才被替换。这两个函数都不会保存资产，需要自己保存。
+   - 在编辑器里批量导出、做右键菜单，用 `UFlowHMRCameraTakeTools`，见下面的"编辑器导出工具"。
    - 接口变化：`BakeCameraAnimationSequence(Assets)` 末尾新增了 `KeyReduction` 参数，`bBakeFocalLength` 也不再有默认值。C++ 和 Python 调用时这两个参数都要传；Blueprint 节点的 `KeyReduction` 可以不连，不连时用默认设置。
 
 ## 数据处理
@@ -68,6 +69,66 @@ Take 的 `Shots` 始终是从 `camera.json` 导入的原始数据，处理不会
 保留下来的关键帧都是线性插值。原始数据抖动明显时，容差比抖动小就删不掉多少，建议先用 Smooth 过滤，再烘焙。
 
 坐标转换：FlowHMR 的 `(x, y, z)` 对应 UE 的 `(x, z, y) * 100`（米转厘米），结果和 UE 原生导入 FlowHMR `camera.fbx` 一致。
+
+## 编辑器导出工具
+
+导出由**导出器**完成，每种资产一个导出器类（`UFlowHMRCameraTakeExporter` 的子类）。目录、命名、校验、替换确认、保存和通知由 `UFlowHMRCameraTakeTools` 统一处理。
+
+内置导出器：
+
+| 导出器 | 资产 | 默认资产名 | 设置 |
+|---|---|---|---|
+| `UFlowHMRLevelSequenceExporter`（关卡序列） | 每个 Take 一个 Level Sequence | `LS_{Name}` | 烘焙选项 |
+| `UFlowHMRCameraAnimationExporter`（相机动画） | 每个 Moving / Zoom 镜头一个 Camera Animation Sequence | `CAS_{Name}_Shot{ShotId}{DupSuffix}` | 烘焙焦距、关键帧精简 |
+
+所有导出器都有**输出目录**（留空为 Take 所在目录）和**资产名**模板。模板占位符：
+
+| 占位符 | 含义 |
+|---|---|
+| `{Name}` | Take 名去掉 `CT_` 前缀（没有前缀时为整个名字） |
+| `{Take}` | 完整 Take 名 |
+| `{ShotId}` | 三位镜头 id |
+| `{ShotStart}` | 镜头起始帧 |
+| `{DupSuffix}` | 镜头 id 重复出现时为 `_F<起始帧>`，否则为空 |
+
+镜头占位符只能用于按镜头导出的资产。未知占位符、展开后不合法的名字、同一 Take 内重名都会在导出前报错。
+
+`UFlowHMRCameraTakeTools`（Blueprint 和 Python 都能调用，分类 `FlowHMR|Camera|Tools`）：
+
+| 函数 | 作用 |
+|---|---|
+| `ExportTakesInEditor(Assets, ExporterClass)` | 右键菜单用。弹出导出窗口：选择导出类型、编辑设置、可选导出后保存；然后检查全部目标（有无法写入的或两个 Take 写同一资产时一个都不导出），需要替换时只确认一次，导出并弹出通知。`ExporterClass` 是默认选中的类型，可留空 |
+| `PreviewExport(Take, Exporter, Outputs, Error)` | 预览每个导出项的位置和状态：新建、替换或无法写入。通过资产注册表查找，未加载的资产也能查到 |
+| `ExportTake(Take, Exporter)` | 导出一个 Take，不弹窗、不保存；有无法写入的导出项时整个不导出 |
+| `FilterTakes` / `GetExportBaseName` / `GetExportFolder` / `SaveAssets` | 挑出 Take、`{Name}`、实际输出目录、保存（需要时先签出） |
+
+失败详情在 Output Log（`LogFlowHMRCameraTakeTools`、`LogFlowHMRCameraBake`）。相机动画导出时，不再是 Moving / Zoom 的镜头之前导出的资产不会被删除，需要手动清理。
+
+Python 示例：
+
+```python
+exporter = unreal.new_object(unreal.FlowHMRCameraAnimationExporter)
+exporter.set_editor_property("asset_name_template", "CAS_{Name}_{ShotId}")
+result = unreal.FlowHMRCameraTakeTools.export_take(take, exporter)
+```
+
+### 做成 Take 的右键菜单
+
+1. 在插件 Content 里（内容浏览器需勾选 Show Plugin Content）新建 Editor Utility Blueprint，父类选 `AssetActionUtility`。
+2. Class Defaults 里把 `Supported Classes` 设为 `FlowHMRCameraTake`。
+3. 新建一个不带参数的函数（如"导出"），勾选 Call In Editor，函数体：`Get Selected Assets` → `Export Takes In Editor`（`Exporter Class` 留空）。
+4. 编译保存后，右键 Take → Scripted Asset Actions → 导出，在窗口里选择导出类型和设置。
+
+### 自定义导出器
+
+在项目的编辑器模块里继承 `UFlowHMRCameraTakeExporter`（模块依赖 `FlowHMRCameraEditor`），新类型会自动出现在导出窗口的下拉框里：
+
+- 构造函数里设置默认的 `AssetNameTemplate`；需要的设置写成 `UPROPERTY(EditAnywhere)`，会显示在导出窗口里。
+- `GetExportTypeName`：显示名。
+- `GetExportItems`：列出要导出的资产（资产类型、镜头序号；整个 Take 一个资产时序号为 -1）。调用前框架已刷新处理后的镜头，序号按 `GetShots(Processed)` 计。
+- `CreateAsset`：在传入的 Outer（临时包）里生成一个资产，类型必须和导出项一致；放进资产包、替换和保存由框架处理。
+
+目前只支持 C++ 子类；不想出现在下拉框里的导出器可以加 `UCLASS(HideDropdown)`。
 
 ## 许可证
 

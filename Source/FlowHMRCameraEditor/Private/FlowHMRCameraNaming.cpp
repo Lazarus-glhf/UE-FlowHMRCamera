@@ -18,6 +18,13 @@ namespace FlowHMR::Naming
 	}
 }
 
+FString FlowHMR::Naming::GetTakeBaseName(const FString& TakeAssetName)
+{
+	return TakeAssetName.StartsWith(TakeAssetPrefix, ESearchCase::CaseSensitive) && TakeAssetName.Len() > FCString::Strlen(TakeAssetPrefix)
+		? TakeAssetName.RightChop(FCString::Strlen(TakeAssetPrefix))
+		: TakeAssetName;
+}
+
 FString FlowHMR::Naming::GetDefaultTakeName(const FString& Filename)
 {
 	const FString FileName = FPaths::GetBaseFilename(Filename);
