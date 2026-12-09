@@ -180,9 +180,9 @@ bool UFlowHMRCameraTakeFactory::ShowImportWindow(const FString& Filename, UObjec
 	}
 
 	TSharedRef<SWindow> Window = SNew(SWindow)
-		.Title(LOCTEXT("ImportWindowTitle", "FlowHMR Camera Import Options"))
+		.Title(LOCTEXT("ImportWindowTitle", "导入 FlowHMR 相机"))
 		.SizingRule(ESizingRule::UserSized)
-		.ClientSize(FVector2D(560.f, 560.f))
+		.ClientSize(FVector2D(560.f, 520.f))
 		.SupportsMinimize(false)
 		.SupportsMaximize(false);
 
@@ -206,14 +206,8 @@ bool UFlowHMRCameraTakeFactory::ShowImportWindow(const FString& Filename, UObjec
 	}
 	InOutAssetName = ImportWindow->GetAssetName();
 	OutParsed = ImportWindow->GetParsedCamera();
-
-	// Later files of a multi-file import start from the classification thresholds picked here, but not from the frame
-	// range: that belongs to this file alone.
-	const int32 FrameStart = ImportOptions.FrameStart;
-	const int32 FrameEnd = ImportOptions.FrameEnd;
-	ImportOptions = ImportWindow->GetImportOptions();
-	ImportOptions.FrameStart = FrameStart;
-	ImportOptions.FrameEnd = FrameEnd;
+	// ImportOptions is not updated from the window: the frame range belongs to this file alone, so later files of a
+	// multi-file import start from the factory's options again.
 	return true;
 }
 

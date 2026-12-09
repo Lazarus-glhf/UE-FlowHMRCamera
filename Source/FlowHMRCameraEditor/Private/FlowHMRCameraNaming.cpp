@@ -38,7 +38,7 @@ FlowHMR::Naming::ETakeNameCheck FlowHMR::Naming::CheckTakeName(const FString& Pa
 {
 	if (AssetName.IsEmpty())
 	{
-		OutMessage = LOCTEXT("NameEmpty", "Enter an asset name.");
+		OutMessage = LOCTEXT("NameEmpty", "请输入资产名。");
 		return ETakeNameCheck::Invalid;
 	}
 
@@ -57,7 +57,7 @@ FlowHMR::Naming::ETakeNameCheck FlowHMR::Naming::CheckTakeName(const FString& Pa
 	}
 	if (FEditorFileUtils::IsMapPackageAsset(PackageName))
 	{
-		OutMessage = LOCTEXT("NameIsMap", "A map with this name already exists in this folder.");
+		OutMessage = LOCTEXT("NameIsMap", "该目录里已有同名关卡。");
 		return ETakeNameCheck::Invalid;
 	}
 
@@ -68,19 +68,19 @@ FlowHMR::Naming::ETakeNameCheck FlowHMR::Naming::CheckTakeName(const FString& Pa
 	{
 		if (Asset.AssetName != ObjectName || Asset.AssetClassPath != UFlowHMRCameraTake::StaticClass()->GetClassPathName())
 		{
-			OutMessage = FText::Format(LOCTEXT("NameTaken", "{0} already holds a {1}. Choose another name."),
+			OutMessage = FText::Format(LOCTEXT("NameTaken", "{0} 已经是一个 {1} 资产，请换一个名字。"),
 				FText::FromString(PackageName), FText::FromName(Asset.AssetClassPath.GetAssetName()));
 			return ETakeNameCheck::Invalid;
 		}
 	}
 	if (!Assets.IsEmpty())
 	{
-		OutMessage = FText::Format(LOCTEXT("NameReplaces", "The existing camera take {0} will be replaced."),
+		OutMessage = FText::Format(LOCTEXT("NameReplaces", "将覆盖已有的相机 Take {0}（保留它的 Edits）。"),
 			FText::FromString(PackageName));
 		return ETakeNameCheck::ReplacesTake;
 	}
 
-	OutMessage = FText::Format(LOCTEXT("NameFree", "Creates {0}"), FText::FromString(PackageName));
+	OutMessage = FText::Format(LOCTEXT("NameFree", "将新建 {0}"), FText::FromString(PackageName));
 	return ETakeNameCheck::Free;
 }
 

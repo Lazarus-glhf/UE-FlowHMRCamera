@@ -1,21 +1,22 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Misc/FrameRate.h"
 #include "Widgets/SCompoundWidget.h"
-#include "UObject/StructOnScope.h"
 #include "FlowHMRCameraImporter.h"
 #include "FlowHMRCameraNaming.h"
 
 class SEditableTextBox;
 class SWindow;
-struct FPropertyChangedEvent;
 
 /**
- * Options window of an interactive camera.json import: the take's asset name and the import options.
+ * 交互式导入 camera.json 时的选项窗口：Take 资产名和导入范围。
  *
- * UFlowHMRCameraTakeFactory shows it modally and then reads the result with ShouldImport, GetAssetName,
- * GetImportOptions and GetParsedCamera. Import parses the file with the chosen options before the window closes, so a
- * bad frame range is reported here instead of failing the import.
+ * UFlowHMRCameraTakeFactory 以模态方式显示它，关闭后用 ShouldImport、GetAssetName、GetImportOptions 和 GetParsedCamera
+ * 读取结果。窗口打开时会先完整解析一遍文件，用来显示帧率、总帧数等信息，并把范围限制在文件之内。点导入时再按所选范围解析，
+ * 失败的话在窗口里提示，不会关闭窗口。
+ *
+ * 范围可以按帧或按秒输入。秒只是输入方式：窗口里始终按帧保存，导入选项里也只有帧。
  */
 class SFlowHMRCameraImportWindow : public SCompoundWidget
 {
@@ -29,7 +30,7 @@ public:
 		SLATE_ARGUMENT(FString, PackagePath)
 		/** Proposed asset name. */
 		SLATE_ARGUMENT(FString, AssetName)
-		/** Options the window starts from. */
+		/** Options the window starts from (clamped to the file). */
 		SLATE_ARGUMENT(FFlowHMRCameraImportOptions, ImportOptions)
 	SLATE_END_ARGS()
 
@@ -40,7 +41,11 @@ public:
 
 	const FString& GetAssetName() const { return AssetName; }
 
-	const FFlowHMRCameraImportOptions& GetImportOptions() const;
+	/**
+	 * The chosen range as import options. A range that runs to the last frame of the file is stored as FrameEnd = -1, so
+	 * re-importing a longer file still imports to its end.
+	 */
+	FFlowHMRCameraImportOptions GetImportOptions() const;
 
 	/** The camera parsed with GetImportOptions(). Only set when ShouldImport() is true. */
 	const FFlowHMRParsedCamera& GetParsedCamera() const { return ParsedCamera; }
@@ -53,12 +58,19 @@ public:
 	virtual FReply OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& InKeyEvent) override;
 
 private:
-	/** File path and a one-line summary of the whole file (or why it cannot be read). */
+	/** How the range is entered. */
+	enum class ERangeUnit : uint8
+	{
+		Frames,
+		Seconds,
+	};
+
+	/** File path and what the file holds: frame rate, frame count, duration, resolution and shots (or why it cannot be read). */
 	TSharedRef<SWidget> MakeSourceSection();
 	/** Asset name box and the result of checking the name. */
 	TSharedRef<SWidget> MakeAssetNameSection();
-	/** Details view editing the import options. */
-	TSharedRef<SWidget> MakeImportOptionsSection();
+	/** Unit switch, start and end boxes, and what the range selects. */
+	TSharedRef<SWidget> MakeRangeSection();
 	/** Error from the last Import click, then the Import and Cancel buttons. */
 	TSharedRef<SWidget> MakeButtonSection();
 
@@ -71,7 +83,43 @@ private:
 	FText GetAssetNameMessage() const { return AssetNameMessage; }
 	FSlateColor GetAssetNameMessageColor() const;
 
-	void OnImportOptionsChanged(const FPropertyChangedEvent& PropertyChangedEvent);
+	// ---- Range ----
+
+	/** Frames in the file (0 when it cannot be read). */
+	int32 GetNumFrames() const;
+	FFrameRate GetFrameRate() const;
+	double FrameToSeconds(int32 Frame) const;
+	/** The frame nearest to a time (seconds from camera.json frame 0). */
+	int32 SecondsToFrame(double Seconds) const;
+
+	bool IsRangeEditable() const { return bSourceValid; }
+	ERangeUnit GetRangeUnit() const { return RangeUnit; }
+	void OnRangeUnitChanged(ERangeUnit NewUnit) { RangeUnit = NewUnit; }
+
+	/** Start box: the first frame, or its start time. */
+	double GetStartValue() const;
+	TOptional<double> GetStartMin() const;
+	TOptional<double> GetStartMax() const;
+	void OnStartChanged(double Value);
+	void OnStartCommitted(double Value, ETextCommit::Type CommitType) { OnStartChanged(Value); }
+
+	/** End box: the last frame (inclusive), or the time the range ends (exclusive: the end of the last frame). */
+	double GetEndValue() const;
+	TOptional<double> GetEndMin() const;
+	TOptional<double> GetEndMax() const;
+	void OnEndChanged(double Value);
+	void OnEndCommitted(double Value, ETextCommit::Type CommitType) { OnEndChanged(Value); }
+
+	double GetValueDelta() const;
+	TOptional<int32> GetMinFractionalDigits() const;
+	TOptional<int32> GetMaxFractionalDigits() const;
+	FText GetStartLabel() const;
+	FText GetEndLabel() const;
+
+	FReply OnSelectAll();
+
+	/** What the range selects, in frames and in seconds. */
+	FText GetRangeSummary() const;
 
 	FText GetImportErrorText() const { return ImportError; }
 	EVisibility GetImportErrorVisibility() const;
@@ -86,14 +134,22 @@ private:
 	FString PackagePath;
 	FString AssetName;
 
-	/** Copy of the options edited by the details view; owned here so the view never points at freed memory. */
-	TSharedPtr<TStructOnScope<FFlowHMRCameraImportOptions>> ImportOptions;
+	/** The whole file, parsed with default options when the window opens. Only meaningful when bSourceValid. */
+	FFlowHMRParsedCamera Source;
+	bool bSourceValid = false;
+	/** Why the file cannot be read; empty when bSourceValid. */
+	FText SourceError;
+
+	/** Chosen range, inclusive, in camera.json frames. Always within the file and never empty. */
+	int32 FirstFrame = 0;
+	int32 LastFrame = 0;
+	ERangeUnit RangeUnit = ERangeUnit::Frames;
 
 	TSharedPtr<SEditableTextBox> AssetNameTextBox;
 	FlowHMR::Naming::ETakeNameCheck AssetNameCheck = FlowHMR::Naming::ETakeNameCheck::Invalid;
 	FText AssetNameMessage;
 
-	/** Why the file could not be parsed with the chosen options; empty if Import has not failed. */
+	/** Why the file could not be parsed with the chosen range; empty if Import has not failed. */
 	FText ImportError;
 
 	FFlowHMRParsedCamera ParsedCamera;

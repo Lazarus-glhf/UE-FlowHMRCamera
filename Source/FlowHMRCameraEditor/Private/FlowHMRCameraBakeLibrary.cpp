@@ -481,7 +481,7 @@ ULevelSequence* UFlowHMRCameraBakeLibrary::BakeLevelSequence(UFlowHMRCameraTake*
 	UMovieSceneCameraCutTrack* CutTrack = Cast<UMovieSceneCameraCutTrack>(MovieScene->AddCameraCutTrack(UMovieSceneCameraCutTrack::StaticClass()));
 	CutTrack->SetIsAutoManagingSections(false);
 
-	// Sections of the last shot that had a camera. When holding, they are extended over the NoCamera shots after it.
+	// Sections of the last shot that had a camera. When holding, they are extended over the shots without a camera after it.
 	FShotSections PreviousSections;
 
 	Take->RefreshProcessedShots();

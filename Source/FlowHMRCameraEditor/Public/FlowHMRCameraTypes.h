@@ -3,20 +3,6 @@
 #include "CoreMinimal.h"
 #include "FlowHMRCameraTypes.generated.h"
 
-/** How a shot's camera behaves over its frames. Classified at import time. */
-UENUM(BlueprintType)
-enum class EFlowHMRShotKind : uint8
-{
-	/** FlowHMR recovered no camera for any frame of this shot. */
-	NoCamera,
-	/** Position, rotation and focal length are constant. */
-	Static,
-	/** The camera translates or rotates. */
-	Moving,
-	/** The focal length changes (may also move). */
-	Zoom,
-};
-
 /** Which camera data an edit changes. Used as a bitmask. */
 UENUM(BlueprintType, meta = (Bitflags, UseEnumValuesAsMaskValuesInEditor = "true"))
 enum class EFlowHMRCameraChannels : uint8
@@ -92,10 +78,7 @@ struct FLOWHMRCAMERAEDITOR_API FFlowHMRCameraShot
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "FlowHMR")
 	int32 EndFrame = 0;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "FlowHMR")
-	EFlowHMRShotKind Kind = EFlowHMRShotKind::NoCamera;
-
-	/** Valid camera frames only, sorted by frame. Frames FlowHMR marked invalid have no key. */
+	/** Valid camera frames only, sorted by frame. Frames FlowHMR marked invalid have no key; empty when FlowHMR recovered no camera for the shot. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "FlowHMR")
 	TArray<FFlowHMRCameraKey> Keys;
 
@@ -120,10 +103,6 @@ struct FLOWHMRCAMERAEDITOR_API FFlowHMRCameraShotChanges
 	/** End of the shot (track-relative, exclusive). */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "FlowHMR")
 	int32 EndFrame = 0;
-
-	/** Classification of the processed data (what the bakes use). */
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "FlowHMR")
-	EFlowHMRShotKind Kind = EFlowHMRShotKind::NoCamera;
 
 	/** Keys whose processed data differs from the imported data. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "FlowHMR")
@@ -155,7 +134,7 @@ struct FLOWHMRCAMERAEDITOR_API FFlowHMRCameraSample
 	/**
 	 * True when the frame lies within the recovered span of its shot (each key covers [Frame, Frame + 1); gaps between
 	 * keys are interpolated). False before the shot's first key or more than a frame after its last key (the nearest
-	 * key is held), in a NoCamera shot, or outside the take.
+	 * key is held), in a shot without a recovered camera, or outside the take.
 	 */
 	UPROPERTY(BlueprintReadOnly, Category = "FlowHMR")
 	bool bValid = false;
@@ -192,23 +171,11 @@ struct FLOWHMRCAMERAEDITOR_API FFlowHMRCameraImportOptions
 {
 	GENERATED_BODY()
 
-	/** First track-relative frame to import (inclusive). */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Import", meta = (ClampMin = 0))
+	/** 导入的第一帧（camera.json 帧号，包含在内）。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Import", meta = (ClampMin = 0, DisplayName = "起始帧"))
 	int32 FrameStart = 0;
 
-	/** Last track-relative frame to import (inclusive). -1 imports to the end. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Import", meta = (ClampMin = -1))
+	/** 导入的最后一帧（camera.json 帧号，包含在内）。-1 表示一直导入到文件末尾，超出末尾的值也按末尾处理。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Import", meta = (ClampMin = -1, DisplayName = "结束帧"))
 	int32 FrameEnd = -1;
-
-	/** A shot whose camera centre travels further than this (cm) is classified Moving. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Import|Classification")
-	float MovingTranslationThreshold = 5.f;
-
-	/** A shot whose camera turns further than this (degrees) is classified Moving. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Import|Classification")
-	float MovingRotationThreshold = 0.5f;
-
-	/** A shot whose Fx varies more than this (pixels) is classified Zoom. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Import|Classification")
-	float ZoomFocalThreshold = 0.5f;
 };

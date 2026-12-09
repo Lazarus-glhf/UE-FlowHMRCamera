@@ -36,7 +36,7 @@ namespace FlowHMR::CameraJson
 	{
 		if (!Object.TryGetArrayField(Field, Out))
 		{
-			OutError = FString::Printf(TEXT("camera.json is missing the '%s' array."), Field);
+			OutError = FString::Printf(TEXT("camera.json 缺少数组字段 '%s'。"), Field);
 			return false;
 		}
 		return true;
@@ -47,7 +47,7 @@ namespace FlowHMR::CameraJson
 		FString Value;
 		if (!Object.TryGetStringField(Field, Value) || Value != Expected)
 		{
-			OutError = FString::Printf(TEXT("camera.json '%s' is '%s'; this importer supports '%s'."), Field, *Value, Expected);
+			OutError = FString::Printf(TEXT("camera.json 的 '%s' 是 '%s'，本导入器只支持 '%s'。"), Field, *Value, Expected);
 			return false;
 		}
 		return true;
@@ -86,7 +86,7 @@ namespace FlowHMR::CameraJson
 		int32 Version = 0;
 		if (!Root.TryGetNumberField(TEXT("version"), Version) || Version != SupportedCameraJsonVersion)
 		{
-			OutError = FString::Printf(TEXT("camera.json version %d is not supported (expected 1)."), Version);
+			OutError = FString::Printf(TEXT("不支持 camera.json 版本 %d（只支持版本 1）。"), Version);
 			return false;
 		}
 		return ExpectString(Root, TEXT("extrinsics"), TEXT("world_to_opencv_camera"), OutError)
@@ -109,7 +109,7 @@ namespace FlowHMR::CameraJson
 		const int32 NumFrames = OutArrays.NumFrames();
 		if (OutArrays.Intrinsics->Num() != NumFrames || OutArrays.CameraValid->Num() != NumFrames || OutArrays.ShotIds->Num() != NumFrames)
 		{
-			OutError = TEXT("camera.json per-frame arrays have different lengths.");
+			OutError = TEXT("camera.json 里各个逐帧数组的长度不一致。");
 			return false;
 		}
 		return true;
@@ -133,7 +133,7 @@ namespace FlowHMR::CameraJson
 		int32 Width = 0;
 		if (ImageSizeHW.Num() != 2 || !ReadImageDimension(*ImageSizeHW[0], Height) || !ReadImageDimension(*ImageSizeHW[1], Width))
 		{
-			OutError = TEXT("camera.json 'image_size_hw' must be two positive numbers [height, width].");
+			OutError = TEXT("camera.json 的 'image_size_hw' 必须是两个正数 [高, 宽]。");
 			return false;
 		}
 		OutImageSize = FIntPoint(Width, Height);
@@ -151,7 +151,7 @@ namespace FlowHMR::CameraJson
 		const int32 LastFrame = Options.FrameEnd == -1 ? NumFrames - 1 : FMath::Min(Options.FrameEnd, NumFrames - 1);
 		if (FirstFrame < 0 || FirstFrame >= NumFrames || Options.FrameEnd < -1 || LastFrame < FirstFrame)
 		{
-			OutError = FString::Printf(TEXT("Frame range [%d, %d] selects no frames (camera.json has %d)."),
+			OutError = FString::Printf(TEXT("帧范围 [%d, %d] 选不到任何帧（camera.json 共 %d 帧，帧号从 0 开始）。"),
 				Options.FrameStart, Options.FrameEnd, NumFrames);
 			return false;
 		}
@@ -166,7 +166,7 @@ namespace FlowHMR::CameraJson
 		double Fps = 0.0;
 		if (!Root.TryGetNumberField(TEXT("fps"), Fps) || !IsSupportedFps(Fps))
 		{
-			OutError = FString::Printf(TEXT("camera.json has no valid 'fps' (it must be a number from %g to %g)."), MinFps, MaxFps);
+			OutError = FString::Printf(TEXT("camera.json 没有有效的 'fps'（必须是 %g 到 %g 之间的数）。"), MinFps, MaxFps);
 			return false;
 		}
 		OutParsed.Fps = static_cast<float>(Fps);
@@ -253,7 +253,7 @@ namespace FlowHMR::CameraJson
 			FFlowHMRCameraKey Key;
 			if (!ReadCameraKey(Arrays, Frame, Key))
 			{
-				OutError = FString::Printf(TEXT("camera.json frame %d has a malformed RT or K matrix."), Frame);
+				OutError = FString::Printf(TEXT("camera.json 第 %d 帧的 RT 或 K 矩阵格式不正确。"), Frame);
 				return false;
 			}
 			Shot.Keys.Add(Key);
@@ -285,41 +285,6 @@ namespace FlowHMR::CameraJson
 	}
 }
 
-void FlowHMR::ClassifyShot(FFlowHMRCameraShot& Shot, const FFlowHMRCameraImportOptions& Options)
-{
-	if (Shot.Keys.IsEmpty())
-	{
-		Shot.Kind = EFlowHMRShotKind::NoCamera;
-		return;
-	}
-
-	const FFlowHMRCameraKey& First = Shot.Keys[0];
-	double MaxTravel = 0.0;
-	double MaxTurnDegrees = 0.0;
-	float MinFx = First.Fx;
-	float MaxFx = First.Fx;
-	for (const FFlowHMRCameraKey& Key : Shot.Keys)
-	{
-		MaxTravel = FMath::Max(MaxTravel, FVector::Dist(First.Location, Key.Location));
-		MaxTurnDegrees = FMath::Max(MaxTurnDegrees, FMath::RadiansToDegrees(First.Rotation.AngularDistance(Key.Rotation)));
-		MinFx = FMath::Min(MinFx, Key.Fx);
-		MaxFx = FMath::Max(MaxFx, Key.Fx);
-	}
-
-	if (MaxFx - MinFx > Options.ZoomFocalThreshold)
-	{
-		Shot.Kind = EFlowHMRShotKind::Zoom;
-	}
-	else if (MaxTravel > Options.MovingTranslationThreshold || MaxTurnDegrees > Options.MovingRotationThreshold)
-	{
-		Shot.Kind = EFlowHMRShotKind::Moving;
-	}
-	else
-	{
-		Shot.Kind = EFlowHMRShotKind::Static;
-	}
-}
-
 bool FlowHMR::IsCameraJson(const FString& JsonText)
 {
 	return JsonText.Contains(TEXT("\"world_to_opencv_camera\"")) && JsonText.Contains(TEXT("\"shot_ids\""));
@@ -333,7 +298,7 @@ bool FlowHMR::ParseCameraJson(const FString& JsonText, const FFlowHMRCameraImpor
 	TSharedPtr<FJsonObject> Root;
 	if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(JsonText), Root) || !Root.IsValid())
 	{
-		OutError = TEXT("camera.json is not valid JSON.");
+		OutError = TEXT("camera.json 不是有效的 JSON。");
 		return false;
 	}
 
@@ -353,11 +318,6 @@ bool FlowHMR::ParseCameraJson(const FString& JsonText, const FFlowHMRCameraImpor
 	}
 	ParseQuality(*Root, Parsed);
 
-	for (FFlowHMRCameraShot& Shot : Parsed.Shots)
-	{
-		ClassifyShot(Shot, Options);
-	}
-
 	Parsed.FrameStart = FirstFrame;
 	Parsed.FrameEnd = LastFrame + 1;
 	Parsed.Options = Options;
@@ -371,7 +331,7 @@ bool FlowHMR::ParseCameraJsonFile(const FString& Filename, const FFlowHMRCameraI
 	FString JsonText;
 	if (!FFileHelper::LoadFileToString(JsonText, *Filename))
 	{
-		OutError = FString::Printf(TEXT("Could not read '%s'."), *Filename);
+		OutError = FString::Printf(TEXT("无法读取 '%s'。"), *Filename);
 		return false;
 	}
 

@@ -25,9 +25,8 @@ public:
 	UFlowHMRCameraTakeFactory();
 
 	/**
-	 * Options for new imports. The import window starts from them and stores the classification thresholds the user
-	 * picks back, so later files of the same import start from those; the frame range is never stored back, as it
-	 * belongs to one file. Re-import uses the options stored on the asset instead.
+	 * Options for new imports. Each file's import window starts from them; what the user picks there is never stored
+	 * back, as the frame range belongs to one file. Re-import uses the options stored on the asset instead.
 	 */
 	UPROPERTY(EditAnywhere, Category = "Import")
 	FFlowHMRCameraImportOptions ImportOptions;

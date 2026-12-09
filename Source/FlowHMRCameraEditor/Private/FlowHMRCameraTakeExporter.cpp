@@ -54,7 +54,7 @@ FText UFlowHMRCameraAnimationExporter::GetExportTypeName() const
 
 bool UFlowHMRCameraAnimationExporter::GetExportItems(const UFlowHMRCameraTake& Take, TArray<FFlowHMRExportItem>& OutItems, FString& OutError) const
 {
-	// 按处理后的镜头分类决定哪些镜头导出。
+	// 处理后有相机数据的镜头都导出；没有恢复出相机的镜头没有可烘焙的数据。
 	const TArray<FFlowHMRCameraShot>& Shots = Take.GetShots(EFlowHMRCameraData::Processed);
 	for (int32 ShotIndex = 0; ShotIndex < Shots.Num(); ++ShotIndex)
 	{

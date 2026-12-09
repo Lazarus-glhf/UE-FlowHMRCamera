@@ -140,7 +140,7 @@ public:
 	UFUNCTION(BlueprintPure, Category = "FlowHMR|Camera")
 	int32 GetNumShots() const { return Shots.Num(); }
 
-	/** Recovered keys of a shot (empty for an invalid index or a NoCamera shot). */
+	/** Recovered keys of a shot (empty for an invalid index or a shot without a recovered camera). */
 	UFUNCTION(BlueprintPure, Category = "FlowHMR|Camera")
 	TArray<FFlowHMRCameraKey> GetShotKeys(int32 ShotIndex, EFlowHMRCameraData Data = EFlowHMRCameraData::Processed) const
 	{
@@ -150,7 +150,7 @@ public:
 
 	/**
 	 * The imported shots, or the processed ones. Both have the same layout (shots, and keys within each shot), so shot and
-	 * key indices are interchangeable; processed shots are classified again from their own data.
+	 * key indices are interchangeable.
 	 */
 	const TArray<FFlowHMRCameraShot>& GetShots(EFlowHMRCameraData Data) const;
 

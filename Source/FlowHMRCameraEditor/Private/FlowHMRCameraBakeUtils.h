@@ -13,9 +13,9 @@ namespace FlowHMR::Bake
 	/** 丢弃不会成为资产的对象：去掉 Public/Standalone 并标记为垃圾，不会被保存，GC 可回收。 */
 	void DiscardObject(UObject* Object);
 
-	/** True for the shots BakeCameraAnimationSequenceAssets bakes: those classified Moving or Zoom. */
+	/** 批量烘焙相机动画时要烘焙的镜头：有相机数据的镜头（包括静止的）。 */
 	inline bool ShouldBakeCameraAnimation(const FFlowHMRCameraShot& Shot)
 	{
-		return Shot.Kind == EFlowHMRShotKind::Moving || Shot.Kind == EFlowHMRShotKind::Zoom;
+		return Shot.HasCamera();
 	}
 }

@@ -77,7 +77,7 @@ public:
 	virtual UObject* CreateAsset(UFlowHMRCameraTake& Take, const FFlowHMRExportItem& Item, UObject* Outer) const override;
 };
 
-/** 导出相机动画：处理后分类为运动（Moving）或变焦（Zoom）的镜头各一个。 */
+/** 导出相机动画：每个有相机数据的镜头一个（包括静止镜头）。 */
 UCLASS(meta = (DisplayName = "相机动画导出器"))
 class FLOWHMRCAMERAEDITOR_API UFlowHMRCameraAnimationExporter : public UFlowHMRCameraTakeExporter
 {

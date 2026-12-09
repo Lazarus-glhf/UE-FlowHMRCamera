@@ -1,7 +1,6 @@
 #include "FlowHMRCameraTake.h"
 #include "FlowHMRCameraConversion.h"
 #include "FlowHMRCameraEdits.h"
-#include "FlowHMRCameraImporter.h"
 #include "Algo/BinarySearch.h"
 #include "EditorFramework/AssetImportData.h"
 #include "UObject/AssetRegistryTagsContext.h"
@@ -22,7 +21,6 @@ namespace FlowHMR::TakeProcessing
 		Changes.ShotId = Processed.ShotId;
 		Changes.StartFrame = Processed.StartFrame;
 		Changes.EndFrame = Processed.EndFrame;
-		Changes.Kind = Processed.Kind;
 		Changes.NumKeys = Processed.Keys.Num();
 		if (!ensure(Original.Keys.Num() == Processed.Keys.Num()))
 		{
@@ -84,7 +82,7 @@ void UFlowHMRCameraTake::PostDuplicate(bool bDuplicateForPIE)
 void UFlowHMRCameraTake::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent)
 {
 	Super::PostEditChangeProperty(PropertyChangedEvent);
-	// Edits, an edit's settings (edited inline here) and the classification thresholds all change the processed shots.
+	// Edits and an edit's settings (edited inline here) change the processed shots.
 	RefreshProcessedShots();
 }
 
@@ -119,10 +117,6 @@ void UFlowHMRCameraTake::EnsureProcessedShots() const
 		{
 			Edit->Apply(Shots, ProcessedShots);
 		}
-	}
-	for (FFlowHMRCameraShot& Shot : ProcessedShots)
-	{
-		FlowHMR::ClassifyShot(Shot, ImportOptions);
 	}
 	bProcessedShotsValid = true;
 }

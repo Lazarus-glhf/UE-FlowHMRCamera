@@ -88,7 +88,7 @@ public:
 	static ULevelSequence* BakeLevelSequenceAsset(UFlowHMRCameraTake* Take, const FString& PackagePath, const FString& AssetName, const FFlowHMRLevelSequenceBakeOptions& Options);
 
 	/**
-	 * Bakes a Camera Animation Sequence asset per shot whose processed data is Moving or Zoom, named <AssetPrefix>_Shot<id> (with
+	 * Bakes a Camera Animation Sequence asset per shot with a recovered camera (static shots included), named <AssetPrefix>_Shot<id> (with
 	 * _F<start frame> appended when the shot id is used by more than one shot). Does not save.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "FlowHMR|Camera", meta = (AutoCreateRefTerm = "KeyReduction"))
