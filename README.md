@@ -84,8 +84,13 @@ Take 的 `Shots` 始终是从 `camera.json` 导入的原始数据，处理不会
 
 | 导出器 | 资产 | 默认资产名 | 设置 |
 |---|---|---|---|
-| `UFlowHMRLevelSequenceExporter`（关卡序列） | 每个 Take 一个 Level Sequence | `LS_{Name}` | 烘焙选项 |
+| `UFlowHMRLevelSequenceExporter`（关卡序列） | 每个 Take 一个 Level Sequence；或主序列加每个有相机数据的镜头一个子序列 | `LS_{Name}`；子序列 `LS_{Name}_Shot{ShotId}{DupSuffix}` | 序列结构、子序列资产名、烘焙选项 |
 | `UFlowHMRCameraAnimationExporter`（相机动画） | 每个有相机数据的镜头一个 Camera Animation Sequence | `CAS_{Name}_Shot{ShotId}{DupSuffix}` | 烘焙焦距、关键帧精简 |
+
+关卡序列的**序列结构**：
+
+- **单个序列**（默认）：每个镜头一台 CineCamera 和一段 camera cut，都在同一个序列里。
+- **主序列 + 镜头子序列**：每个有相机数据的镜头烘焙成一个子序列（一台 CineCamera 加一段铺满全长的 camera cut，帧 0 为镜头首帧）；主序列覆盖整个 Take，用 Shot 轨道按镜头位置排列子序列。没有相机数据的镜头不生成子序列，主序列在该段留空，与源数据一致（“缺失镜头沿用上一相机”不生效）。任一子序列生成失败时不生成主序列。重新导出不会删除镜头变化后不再使用的旧子序列。
 
 所有导出器都有**输出目录**（留空为 Take 所在目录）和**资产名**模板。模板占位符：
 
@@ -108,7 +113,7 @@ Take 的 `Shots` 始终是从 `camera.json` 导入的原始数据，处理不会
 | `ExportTake(Take, Exporter)` | 导出一个 Take，不弹窗、不保存；有无法写入的导出项时整个不导出 |
 | `FilterTakes` / `GetExportBaseName` / `GetExportFolder` / `SaveAssets` | 挑出 Take、`{Name}`、实际输出目录、保存（需要时先签出） |
 
-失败详情在 Output Log（`LogFlowHMRCameraTakeTools`、`LogFlowHMRCameraBake`）。相机动画导出不会删除旧资产：改了导入帧范围后重新导入，Take 里已经没有的镜头之前导出的资产需要手动清理。
+失败详情在 Output Log（`LogFlowHMRCameraTakeTools`、`LogFlowHMRCameraTakeExporter`、`LogFlowHMRCameraBake`）。相机动画导出不会删除旧资产：改了导入帧范围后重新导入，Take 里已经没有的镜头之前导出的资产需要手动清理。
 
 Python 示例：
 
@@ -133,6 +138,7 @@ result = unreal.FlowHMRCameraTakeTools.export_take(take, exporter)
 - `GetExportTypeName`：显示名。
 - `GetExportItems`：列出要导出的资产（资产类型、镜头序号；整个 Take 一个资产时序号为 -1）。调用前框架已刷新处理后的镜头，序号按 `GetShots(Processed)` 计。
 - `CreateAsset`：在传入的 Outer（临时包）里生成一个资产，类型必须和导出项一致；放进资产包、替换和保存由框架处理。
+- 可选：一个导出项要引用同一次导出的其它资产时（如主序列引用子序列），在导出项的 `DependsOn` 里填被引用项的序号（必须排在前面），并重写 `CreateAssetWithDependencies`，依赖的资产按 `DependsOn` 顺序传入；任一依赖项失败时框架不生成该项。不同导出项要用不同资产名模板时重写 `GetAssetNameTemplate`。
 
 目前只支持 C++ 子类；不想出现在下拉框里的导出器可以加 `UCLASS(HideDropdown)`。
 

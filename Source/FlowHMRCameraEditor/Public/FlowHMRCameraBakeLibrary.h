@@ -41,7 +41,7 @@ struct FLOWHMRCAMERAEDITOR_API FFlowHMRLevelSequenceBakeOptions
 {
 	GENERATED_BODY()
 
-	/** 没有相机数据的镜头：开启时沿用上一个镜头的相机；关闭时 camera cut 留空，显示默认相机。 */
+	/** 没有相机数据的镜头：开启时沿用上一个镜头的相机；关闭时 camera cut 留空，显示默认相机。只用于单个序列。 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "烘焙", meta = (DisplayName = "缺失镜头沿用上一相机"))
 	bool bHoldPreviousCameraOverMissingShots = true;
 
@@ -70,6 +70,22 @@ public:
 	 */
 	UFUNCTION(BlueprintCallable, Category = "FlowHMR|Camera")
 	static ULevelSequence* BakeLevelSequence(UFlowHMRCameraTake* Take, UObject* Outer, FName Name, const FFlowHMRLevelSequenceBakeOptions& Options);
+
+	/**
+	 * Bakes one shot (index into the processed shots) as a Level Sequence with a single spawnable CineCamera and one camera
+	 * cut section spanning the whole sequence. Frame 0 is the shot's first frame. bHoldPreviousCameraOverMissingShots is
+	 * not used. Returns null if the shot has no camera.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "FlowHMR|Camera")
+	static ULevelSequence* BakeShotLevelSequence(UFlowHMRCameraTake* Take, int32 ShotIndex, UObject* Outer, FName Name, const FFlowHMRLevelSequenceBakeOptions& Options);
+
+	/**
+	 * Bakes a master Level Sequence over the whole take (frame 0 is the take's FrameStart) with a Shot track that places
+	 * ShotSequences[i] over processed shot i. ShotSequences has one entry per processed shot; a null entry leaves that shot
+	 * empty. Each shot sequence should be a BakeShotLevelSequence of its shot.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "FlowHMR|Camera")
+	static ULevelSequence* BakeMasterLevelSequence(UFlowHMRCameraTake* Take, const TArray<ULevelSequence*>& ShotSequences, UObject* Outer, FName Name);
 
 	/**
 	 * Bakes one shot as a Camera Animation Sequence: the camera motion relative to the shot's first recovered

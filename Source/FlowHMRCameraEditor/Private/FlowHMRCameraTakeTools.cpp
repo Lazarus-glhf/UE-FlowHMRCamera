@@ -210,12 +210,21 @@ namespace FlowHMR::TakeTools
 
 		const TArray<FFlowHMRCameraShot>& Shots = Take->GetShots(EFlowHMRCameraData::Processed);
 		TSet<FString> UsedNames;
-		for (const FFlowHMRExportItem& Item : Items)
+		for (int32 ItemIndex = 0; ItemIndex < Items.Num(); ++ItemIndex)
 		{
+			const FFlowHMRExportItem& Item = Items[ItemIndex];
 			if (!Item.AssetClass)
 			{
 				OutError = TEXT("导出项没有资产类型。");
 				return false;
+			}
+			for (const int32 Dependency : Item.DependsOn)
+			{
+				if (Dependency < 0 || Dependency >= ItemIndex)
+				{
+					OutError = FString::Printf(TEXT("导出项 %d 的依赖项 %d 无效（必须排在它之前）。"), ItemIndex, Dependency);
+					return false;
+				}
 			}
 
 			const FFlowHMRCameraShot* Shot = nullptr;
@@ -229,11 +238,12 @@ namespace FlowHMR::TakeTools
 				Shot = &Shots[Item.ShotIndex];
 			}
 
+			const FString NameTemplate = Exporter->GetAssetNameTemplate(Item);
 			FString AssetName;
 			FString NameError;
-			if (!ExpandAssetName(Exporter->AssetNameTemplate, *Take, Shot, AssetName, NameError))
+			if (!ExpandAssetName(NameTemplate, *Take, Shot, AssetName, NameError))
 			{
-				OutError = FString::Printf(TEXT("资产名模板 '%s'：%s"), *Exporter->AssetNameTemplate, *NameError);
+				OutError = FString::Printf(TEXT("资产名模板 '%s'：%s"), *NameTemplate, *NameError);
 				return false;
 			}
 
@@ -275,10 +285,27 @@ namespace FlowHMR::TakeTools
 
 		if (Result.Errors.IsEmpty())
 		{
-			for (const FFlowHMRExportOutput& Output : Outputs)
+			// 每个导出项放进资产包后的资产，失败为空；供依赖它的导出项使用。
+			TArray<UObject*> Created;
+			Created.Init(nullptr, Outputs.Num());
+			for (int32 OutputIndex = 0; OutputIndex < Outputs.Num(); ++OutputIndex)
 			{
+				const FFlowHMRExportOutput& Output = Outputs[OutputIndex];
 				const FString PackageName = Output.GetPackageName();
-				UObject* Asset = Exporter.CreateAsset(*Take, Output.Item, GetTransientPackage());
+
+				TArray<UObject*> Dependencies;
+				for (const int32 Dependency : Output.Item.DependsOn)
+				{
+					// BuildPlan 已保证依赖项排在前面。
+					Dependencies.Add(Created[Dependency]);
+				}
+				if (Dependencies.Contains(nullptr))
+				{
+					Result.Errors.Add(FString::Printf(TEXT("%s 依赖的导出项生成失败，未生成。"), *PackageName));
+					continue;
+				}
+
+				UObject* Asset = Exporter.CreateAssetWithDependencies(*Take, Output.Item, Dependencies, GetTransientPackage());
 				if (!Asset)
 				{
 					Result.Errors.Add(FString::Printf(TEXT("%s 生成失败。"), *PackageName));
@@ -293,6 +320,7 @@ namespace FlowHMR::TakeTools
 				if (UFlowHMRCameraBakeLibrary::MoveToAssetPackage(Asset, Output.PackagePath, Output.AssetName))
 				{
 					Result.Assets.Add(Asset);
+					Created[OutputIndex] = Asset;
 				}
 				else
 				{

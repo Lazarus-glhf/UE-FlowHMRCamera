@@ -20,11 +20,13 @@
 #include "Sections/MovieScene3DTransformSection.h"
 #include "Sections/MovieSceneBoolSection.h"
 #include "Sections/MovieSceneCameraCutSection.h"
+#include "Sections/MovieSceneCinematicShotSection.h"
 #include "Sections/MovieSceneFloatSection.h"
 #include "Channels/MovieSceneDoubleChannel.h"
 #include "Channels/MovieSceneFloatChannel.h"
 #include "Tracks/MovieScene3DTransformTrack.h"
 #include "Tracks/MovieSceneCameraCutTrack.h"
+#include "Tracks/MovieSceneCinematicShotTrack.h"
 #include "Tracks/MovieSceneFloatTrack.h"
 #include "Tracks/MovieSceneSpawnTrack.h"
 #include "UObject/Package.h"
@@ -505,6 +507,106 @@ ULevelSequence* UFlowHMRCameraBakeLibrary::BakeLevelSequence(UFlowHMRCameraTake*
 	}
 
 	CutTrack->SetIsAutoManagingSections(Options.bHoldPreviousCameraOverMissingShots);
+	Sequence->MarkPackageDirty();
+	return Sequence;
+}
+
+ULevelSequence* UFlowHMRCameraBakeLibrary::BakeShotLevelSequence(UFlowHMRCameraTake* Take, int32 ShotIndex, UObject* Outer, FName Name, const FFlowHMRLevelSequenceBakeOptions& Options)
+{
+	using namespace FlowHMR::Bake;
+
+	if (Take)
+	{
+		Take->RefreshProcessedShots();
+	}
+	if (!Take || !Take->GetShots(EFlowHMRCameraData::Processed).IsValidIndex(ShotIndex)
+		|| !Take->GetShots(EFlowHMRCameraData::Processed)[ShotIndex].HasCamera())
+	{
+		UE_LOG(LogFlowHMRCameraBake, Error, TEXT("BakeShotLevelSequence: shot %d has no camera."), ShotIndex);
+		return nullptr;
+	}
+	if (!FlowHMR::IsSupportedFps(Take->Fps))
+	{
+		UE_LOG(LogFlowHMRCameraBake, Error, TEXT("BakeShotLevelSequence: the take has no valid fps (%f)."), Take->Fps);
+		return nullptr;
+	}
+	const FFlowHMRCameraShot& Shot = Take->GetShots(EFlowHMRCameraData::Processed)[ShotIndex];
+
+	ULevelSequence* Sequence = NewObject<ULevelSequence>(Outer ? Outer : GetTransientPackage(), Name, RF_Public | RF_Standalone | RF_Transactional);
+	Sequence->Initialize();
+	UMovieScene* MovieScene = Sequence->GetMovieScene();
+	SetupMovieScene(*MovieScene, Shot.NumFrames(), Take->Fps);
+	const FTakeFrameToTick ToTick{ *MovieScene, Shot.StartFrame };
+
+	UMovieSceneCameraCutTrack* CutTrack = Cast<UMovieSceneCameraCutTrack>(MovieScene->AddCameraCutTrack(UMovieSceneCameraCutTrack::StaticClass()));
+	CutTrack->SetIsAutoManagingSections(false);
+
+	FShotSections Sections;
+	if (!BakeShotCamera(*Sequence, *CutTrack, *Take, Shot, ToTick, Options, Sections))
+	{
+		DiscardObject(Sequence);
+		return nullptr;
+	}
+
+	Sequence->MarkPackageDirty();
+	return Sequence;
+}
+
+ULevelSequence* UFlowHMRCameraBakeLibrary::BakeMasterLevelSequence(UFlowHMRCameraTake* Take, const TArray<ULevelSequence*>& ShotSequences, UObject* Outer, FName Name)
+{
+	using namespace FlowHMR::Bake;
+
+	if (!Take || Take->Shots.IsEmpty())
+	{
+		UE_LOG(LogFlowHMRCameraBake, Error, TEXT("BakeMasterLevelSequence: the take is empty."));
+		return nullptr;
+	}
+	if (!FlowHMR::IsSupportedFps(Take->Fps))
+	{
+		UE_LOG(LogFlowHMRCameraBake, Error, TEXT("BakeMasterLevelSequence: the take has no valid fps (%f)."), Take->Fps);
+		return nullptr;
+	}
+	Take->RefreshProcessedShots();
+	const TArray<FFlowHMRCameraShot>& Shots = Take->GetShots(EFlowHMRCameraData::Processed);
+	if (ShotSequences.Num() != Shots.Num())
+	{
+		UE_LOG(LogFlowHMRCameraBake, Error, TEXT("BakeMasterLevelSequence: got %d shot sequences for %d shots."), ShotSequences.Num(), Shots.Num());
+		return nullptr;
+	}
+
+	ULevelSequence* Sequence = NewObject<ULevelSequence>(Outer ? Outer : GetTransientPackage(), Name, RF_Public | RF_Standalone | RF_Transactional);
+	Sequence->Initialize();
+	UMovieScene* MovieScene = Sequence->GetMovieScene();
+	SetupMovieScene(*MovieScene, Take->GetNumFrames(), Take->Fps);
+	const FTakeFrameToTick ToTick{ *MovieScene, Take->FrameStart };
+
+	UMovieSceneCinematicShotTrack* ShotTrack = MovieScene->AddTrack<UMovieSceneCinematicShotTrack>();
+	if (!ShotTrack)
+	{
+		UE_LOG(LogFlowHMRCameraBake, Error, TEXT("BakeMasterLevelSequence: could not add a shot track."));
+		DiscardObject(Sequence);
+		return nullptr;
+	}
+
+	// Shots without a sequence stay empty, so playback shows no shot camera there, as in the source data.
+	for (int32 ShotIndex = 0; ShotIndex < Shots.Num(); ++ShotIndex)
+	{
+		ULevelSequence* ShotSequence = ShotSequences[ShotIndex];
+		if (!ShotSequence)
+		{
+			continue;
+		}
+
+		const FFlowHMRCameraShot& Shot = Shots[ShotIndex];
+		const TRange<FFrameNumber> Range = ToTick.ShotRange(Shot);
+		const int32 Duration = (Range.GetUpperBoundValue() - Range.GetLowerBoundValue()).Value;
+		UMovieSceneSubSection* Section = ShotTrack->AddSequence(ShotSequence, Range.GetLowerBoundValue(), Duration);
+		if (UMovieSceneCinematicShotSection* ShotSection = Cast<UMovieSceneCinematicShotSection>(Section))
+		{
+			ShotSection->SetShotDisplayName(FString::Printf(TEXT("Shot_%03d%s"), Shot.ShotId, *DuplicateShotSuffix(*Take, Shot)));
+		}
+	}
+
 	Sequence->MarkPackageDirty();
 	return Sequence;
 }
